@@ -137,7 +137,7 @@
       state.preview=data; $('publish-dataset').disabled=!(data.stats?.cleanCount>0);
       const s=data.stats||{};
       const box=$('dataset-preview');box.className='result';
-      box.replaceChildren(makeTable(['المؤشر','العدد'],[['إجمالي السجلات',s.rawCount],['صالحة بعد التنظيف',s.cleanCount],['مرفوضة',s.rejectedInvalidPhone+s.rejectedJunkOrProfane],['مكررة',s.duplicateCount??'راجع المعاينة'],['مؤشرات احتيال للمراجعة',s.flaggedScamCount]]));
+      box.replaceChildren(makeTable(['المؤشر','العدد'],[['إجمالي السجلات',s.rawCount],['صالحة بعد التنظيف',s.cleanCount],['مرفوضة',s.rejectedInvalidPhone+s.rejectedJunkOrProfane],['مكررة',s.mergedDuplicates??0],['مؤشرات احتيال للمراجعة',s.flaggedScamCount]]));
       const p=document.createElement('p');p.textContent='عينة من السجلات بعد الفلترة (حتى 20 سجل):';box.append(p);
       box.append(makeTable(['الرقم','الاسم','التصنيف','المحافظة','الخطر'],(data.sample||[]).map(r=>[r.phone,r.name_ar,r.category,r.city,(r.spam_score||0)+'%'])));
       msg('dataset-message','اكتملت المعاينة. لم يتم نشر أي سجل حتى الآن.','success');
@@ -185,8 +185,14 @@
   });
 
   async function runHealth(){
-    const res=await fetch(apiUrl('/api/v1/health'),{cache:'no-store'}),d=await res.json();
-    const box=$('health-result');box.className='result';box.textContent=JSON.stringify({http_status:res.status,...d},null,2);
+    const [res,d]=await Promise.all([
+      fetch(apiUrl('/api/v1/health'),{cache:'no-store'}),
+      api('/api/v1/admin/audit?limit=30').catch(e=>({error:e.message,logs:[]})),
+    ]);
+    const health=await res.json();
+    const box=$('health-result');box.className='result';box.textContent=JSON.stringify({http_status:res.status,...health},null,2);
+    const audit=$('audit-list');
+    if(audit) audit.replaceChildren(d.logs?.length?makeTable(['العملية','النوع','المعرّف','التفاصيل','التاريخ'],d.logs.map(x=>[x.action,x.entity_type,x.entity_id,x.details_json,new Date(x.created_at*1000).toLocaleString('ar-EG')])):document.createTextNode(d.error||'لا توجد عمليات مسجلة بعد.'));
     setConnected(res.ok);
   }
   $('run-health').addEventListener('click',()=>runHealth().catch(showError));
