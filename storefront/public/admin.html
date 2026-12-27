@@ -87,10 +87,11 @@
             <label>SHA-256<input id="app-sha" placeholder="64 حرفًا سداسيًا"></label>
             <label>حجم APK بالبايت<input id="app-size" type="number" min="0"></label>
             <label>رابط تقرير الفحص<input id="app-vt" type="url" placeholder="https://..."></label>
+          <label>ملف APK من جهازك<input id="apk-file" type="file" accept=".apk,application/vnd.android.package-archive"></label>
           </div>
           <label>وصف الإصدار<textarea id="app-description" rows="3"></textarea></label>
           <label>سجل التغييرات<textarea id="app-changelog" rows="4"></textarea></label>
-          <div class="actions"><button id="publish-app" class="btn primary">حفظ بيانات الإصدار</button></div>
+          <div class="actions"><button id="upload-apk" class="btn secondary">رفع APK والتحقق من SHA-256</button><button id="publish-app" class="btn primary">حفظ بيانات الإصدار</button></div>
           <p id="release-message" class="message"></p>
           <p class="muted">هذا الإجراء يسجل بيانات الإصدار في المتجر. رفع ملف APK نفسه إلى R2 يحتاج مسار رفع مستقلًا، ولا نعلن نجاح تنزيله قبل التحقق من وجود الملف وبصمته.</p>
         </article>
