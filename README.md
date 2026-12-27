@@ -43,6 +43,7 @@ npx wrangler r2 bucket create kashif-shield-assets
 npx wrangler d1 execute kashif-shield-db --remote --file=./migrations/0001_schema.sql
 npx wrangler d1 execute kashif-shield-db --remote --file=./migrations/0002_moderation_and_push.sql
 npx wrangler d1 execute kashif-shield-db --remote --file=./migrations/0003_auth_otp_and_sessions.sql
+npx wrangler d1 execute kashif-shield-db --remote --file=./migrations/0004_admin_dataset_governance.sql
 npx wrangler secret put ADMIN_TOKEN
 npx wrangler secret put JWT_SECRET
 npx wrangler deploy
@@ -98,7 +99,7 @@ cd android-app
 - قبل أول نشر إنتاجي، تأكد من حالة ترحيلات D1 ثم طبّق `0004_admin_dataset_governance.sql`. سير عمل النشر يطبق ترحيلات D1 المسجلة قبل نشر Worker.
 
 
-## المزامنة المجزأة للدليل (v2.9)
+## المزامنة المجزأة للدليل (v2.9.0)
 
 - الخادم ينشئ صفحات ثابتة من 500 سجل داخل `delta-packs/{snapshot_id}/` ثم ينشر `latest-manifest.json` بعد اكتمال جميع الصفحات؛ لا يرى العميل لقطة نصف مكتملة.
 - طلب الفهرس: `GET /api/v1/sync/delta?manifest=1`.
