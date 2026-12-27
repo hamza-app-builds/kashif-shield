@@ -1068,6 +1068,7 @@ public class MainActivity extends Activity {
                                     "✅ جهازك على أحدث نسخة من دليل الأرقام (" + expectedCount
                                             + " سجل). لم يتم تنزيل بيانات إضافية لتوفير باقة الإنترنت."));
                         } else {
+                            db.beginCloudDirectorySync();
                             int totalSaved = 0;
                             for (int pageIndex = 0; pageIndex < pageCount; pageIndex++) {
                                 JSONObject page = api.fetchDeltaSyncPage(snapshotId, pageIndex);
@@ -1076,14 +1077,15 @@ public class MainActivity extends Activity {
                                 }
                                 LocalDatasetFilterAi.FilterReport rep = LocalDatasetFilterAi.filterRawContent(
                                         page.toString(), "EG", "cloudflare_delta");
-                                totalSaved += db.upsertFilteredRecords(rep.records);
+                                totalSaved += db.upsertCloudDirectoryStagingPage(rep.records);
                                 final int completed = pageIndex + 1;
                                 final int savedSoFar = totalSaved;
                                 mainHandler.post(() -> filterStatsTv.setText(
                                         "☁️ تنزيل ومراجعة البيانات محلياً: " + completed + "/" + pageCount
                                                 + " صفحة — تم حفظ " + savedSoFar + " رقم."));
                             }
-                            // Commit the snapshot marker only after every page was fetched and stored.
+                            // Swap the staged snapshot atomically only after every page has been downloaded.
+                            db.commitCloudDirectorySnapshot();
                             prefs.setLastDirectorySnapshotId(snapshotId);
                             final int finalSaved = totalSaved;
                             mainHandler.post(() -> filterStatsTv.setText(
@@ -1099,7 +1101,11 @@ public class MainActivity extends Activity {
                         }
                         LocalDatasetFilterAi.FilterReport rep = LocalDatasetFilterAi.filterRawContent(
                                 legacyPack.toString(), "EG", "cloudflare_delta_legacy");
-                        int saved = db.upsertFilteredRecords(rep.records);
+                        db.beginCloudDirectorySync();
+                        int saved = db.upsertCloudDirectoryStagingPage(rep.records);
+                        db.commitCloudDirectorySnapshot();
+                        prefs.setLastDirectorySnapshotId(legacyPack.optString("dataset_id", "legacy")
+                                + ":" + legacyPack.optLong("generated_at", 0));
                         mainHandler.post(() -> filterStatsTv.setText(
                                 "☁️ تمت المزامنة القديمة: " + saved + " رقم. حدّث الخادم لتفعيل المزامنة المجزأة."));
                     }
