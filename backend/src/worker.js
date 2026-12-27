@@ -484,7 +484,7 @@ async function publishCurrentDirectorySnapshot(env, datasetId, datasetName) {
     const records = result.results || [];
     if (!records.length) break;
     cursor = String(records[records.length - 1].phone || '');
-    if (pageIndex === 0) firstLegacyRecords = records;
+    if (firstLegacyRecords.length < 10000) firstLegacyRecords.push(...records.slice(0, 10000 - firstLegacyRecords.length));
     const pagePack = {
       snapshot_id: snapshotId,
       page_index: pageIndex,
