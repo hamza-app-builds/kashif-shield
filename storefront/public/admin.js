@@ -191,7 +191,7 @@
       const version=$('app-version').value.trim();
       if(!file)throw new Error('اختر ملف APK من جهازك أولًا.');
       if(!file.name.toLowerCase().endsWith('.apk'))throw new Error('يجب اختيار ملف بامتداد APK.');
-      if(file.size<4||file.size>50*1024*1024)throw new Error('حجم APK يجب أن يكون أقل من 50 ميجابايت.');
+      if(file.size<4||file.size>25*1024*1024)throw new Error('حجم APK يجب أن يكون أقل من 25 ميجابايت.');
       if(!slug||!version)throw new Error('أدخل معرّف التطبيق ورقم الإصدار قبل الرفع.');
       msg('release-message','جارٍ رفع APK إلى R2 والتحقق من بصمته…');
       const data=await api('/api/v1/admin/store/apps/upload',{
