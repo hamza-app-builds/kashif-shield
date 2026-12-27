@@ -791,7 +791,7 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.9.0 Security & AP
   });
 
   await t.test('14. Directory snapshot spans multiple immutable pages without truncation', async () => {
-    for (let i = 1; i <= 501; i++) {
+    for (let i = 1; i <= 2001; i++) {
       await env.DB.prepare(
         "INSERT OR REPLACE INTO phone_records (phone, country, name_ar, category, dataset_id, updated_at) VALUES (?, 'EG', ?, 'business', 'pagination_fixture', ?)"
       ).bind('ZZ' + String(i).padStart(8, '0'), 'سجل اختبار ' + i, Math.floor(Date.now() / 1000)).run();
@@ -806,7 +806,7 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.9.0 Security & AP
     assert.equal(rebuilt.data.snapshot.building, true);
     const completedBuild = await finishSnapshot(env, rebuilt.data.snapshot);
     assert.equal(completedBuild.published, true);
-    assert.ok(completedBuild.count >= 501);
+    assert.ok(completedBuild.count >= 2001);
     assert.equal(completedBuild.page_size, 2000);
     assert.equal(completedBuild.page_count, Math.ceil(completedBuild.count / 2000));
 
