@@ -51,6 +51,21 @@
     if(b.dataset.view==='system') runHealth().catch(showError);
   }));
   function showError(e){ setConnected(false); alert('تعذر إتمام العملية: '+e.message); }
+  async function finishSnapshotBuild(started) {
+    if(!started)return null;
+    let current=started;
+    while(current.building && !current.published) {
+      const result=await api('/api/v1/admin/datasets/snapshot/next',{
+        method:'POST',
+        body:JSON.stringify({snapshot_id:current.snapshot_id})
+      });
+      current=result.snapshot;
+      msg('dataset-message','جارٍ إنشاء صفحات المزامنة الآمنة: '
+        +(current.next_page||0)+'/'+(current.page_count||0)+' صفحة…');
+    }
+    if(!current.published)throw new Error(current.error||'لم تكتمل لقطة المزامنة؛ أعد المحاولة من زر إعادة البناء.');
+    return current;
+  }
   function makeTable(headers, rows) {
     const table=document.createElement('table'), thead=document.createElement('thead'), tr=document.createElement('tr');
     headers.forEach(h=>{const th=document.createElement('th');th.textContent=h;tr.append(th)}); thead.append(tr);table.append(thead);
@@ -153,17 +168,15 @@
       $('publish-dataset').disabled=true;msg('dataset-message','جارٍ الاعتماد والنشر…');
       const data=await api('/api/v1/admin/datasets/upload',{method:'POST',body:JSON.stringify({name:$('ds-name').value,source:$('ds-source').value,license:$('ds-license').value,default_country:$('ds-country').value,format:'json',records:state.records})});
       if(data.global_snapshot?.published){
-        msg('dataset-message','تم نشر القاعدة وتحديث صفحات المزامنة لكل العملاء. رقم العملية: '+data.dataset_id+' — السجلات المقبولة: '+(data.ai_filter_stats?.cleanCount??0)+' — إجمالي الدليل: '+(data.global_snapshot.count??0),'success');
-      }else{
-        msg('dataset-message','تم حفظ القاعدة، لكن لم تُنشر صفحات المزامنة. راجع ربط R2 ثم اضغط «إعادة بناء حزمة المزامنة لكل العملاء».','error');
-      }
+        const completedSnapshot=await finishSnapshotBuild(data.global_snapshot);
+      msg('dataset-message','تم نشر القاعدة وتحديث صفحات المزامنة لكل العملاء. رقم العملية: '+data.dataset_id+' — السجلات المقبولة: '+(data.ai_filter_stats?.cleanCount??0)+' — إجمالي الدليل: '+(completedSnapshot.count??0),'success');
       state.preview=null;await loadDatasets();await loadOverview();
     }catch(e){$('publish-dataset').disabled=false;msg('dataset-message',e.message,'error');}
   });
   $('clear-dataset').addEventListener('click',()=>{state.records=[];state.preview=null;$('ds-file').value='';$('ds-text').value='';state.sqliteDb=null;$('sqlite-options').classList.add('hidden');$('dataset-preview').textContent='لم تتم معاينة أي ملف.';$('publish-dataset').disabled=true;msg('dataset-message','تم مسح النموذج.');});
   async function loadDatasets(){
     const d=await api('/api/v1/admin/datasets');
-    const rows=(d.datasets||[]).map(x=>{const btn=document.createElement('button');btn.className='btn danger';btn.textContent='تراجع';btn.addEventListener('click',async()=>{if(!confirm('سيتم التراجع عن هذه الدفعة واستعادة السجلات السابقة إن أمكن. متابعة؟'))return;try{await api('/api/v1/admin/datasets/'+encodeURIComponent(x.id),{method:'DELETE'});await loadDatasets();await loadOverview();}catch(e){alert(e.message);}});return [x.name,x.source||x.source_type,x.license||'—',x.clean_count,x.status,new Date(x.uploaded_at*1000).toLocaleString('ar-EG'),btn];});
+    const rows=(d.datasets||[]).map(x=>{const btn=document.createElement('button');btn.className='btn danger';btn.textContent='تراجع';btn.addEventListener('click',async()=>{if(!confirm('سيتم التراجع عن هذه الدفعة واستعادة السجلات السابقة إن أمكن. متابعة؟'))return;try{const result=await api('/api/v1/admin/datasets/'+encodeURIComponent(x.id),{method:'DELETE'});if(result.global_snapshot?.building)await finishSnapshotBuild(result.global_snapshot);await loadDatasets();await loadOverview();}catch(e){alert(e.message);}});return [x.name,x.source||x.source_type,x.license||'—',x.clean_count,x.status,new Date(x.uploaded_at*1000).toLocaleString('ar-EG'),btn];});
     $('dataset-list').replaceChildren(makeTable(['اسم القاعدة','المصدر','الترخيص','السجلات','الحالة','تاريخ الرفع','إجراء'],rows));setConnected(true);
   }
   $('reload-datasets').addEventListener('click',()=>loadDatasets().catch(showError));
@@ -171,7 +184,8 @@
     if(!confirm('سيعيد الخادم إنشاء لقطة كاملة من قاعدة الأرقام الحالية لتوزيعها على جميع العملاء. متابعة؟'))return;
     try{
       const d=await api('/api/v1/admin/datasets/rebuild-snapshot',{method:'POST',body:'{}'});
-      msg('dataset-message','تم تحديث حزمة المزامنة. السجلات المنشورة: '+(d.snapshot?.count??0),'success');
+      const completed=await finishSnapshotBuild(d.snapshot);
+      msg('dataset-message','تم تحديث حزمة المزامنة لجميع العملاء. السجلات المنشورة: '+(completed.count??0),'success');
     }catch(e){msg('dataset-message',e.message,'error');}
   });
 
