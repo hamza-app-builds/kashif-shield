@@ -42,6 +42,11 @@ function createMockD1() {
       };
       return stmtApi;
     },
+    async batch(statements) {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      return results;
+    },
   };
 }
 
