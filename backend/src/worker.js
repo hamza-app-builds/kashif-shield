@@ -457,25 +457,90 @@ function readAdminDatasetRows(body, env) {
 }
 
 async function publishCurrentDirectorySnapshot(env, datasetId, datasetName) {
-  if (!env.ASSETS_BUCKET) return { published: false, count: 0 };
-  const result = await env.DB.prepare(
-    `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, report_count, updated_at
-     FROM phone_records WHERE unlisted = 0 ORDER BY phone LIMIT 10000`
-  ).all();
-  const records = result.results || [];
-  const pack = {
+  if (!env.ASSETS_BUCKET) return { published: false, count: 0, reason: 'R2 unavailable' };
+  const totalRow = await env.DB.prepare(
+    'SELECT COUNT(*) AS total FROM phone_records WHERE unlisted = 0'
+  ).first();
+  const total = Number(totalRow?.total) || 0;
+  const maxRecords = 100000;
+  const pageSize = 500;
+  if (total > maxRecords) {
+    return { published: false, count: total, limit: maxRecords, reason: 'directory exceeds paged snapshot safety limit' };
+  }
+
+  const snapshotId = randomId('snap');
+  const pageCount = Math.ceil(total / pageSize);
+  let cursor = '';
+  let written = 0;
+  let firstLegacyRecords = [];
+  for (let pageIndex = 0; pageIndex < pageCount; pageIndex++) {
+    const result = await env.DB.prepare(
+      `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, report_count, updated_at
+       FROM phone_records
+       WHERE unlisted = 0 AND phone > ?
+       ORDER BY phone
+       LIMIT ?`
+    ).bind(cursor, pageSize).all();
+    const records = result.results || [];
+    if (!records.length) break;
+    cursor = String(records[records.length - 1].phone || '');
+    if (pageIndex === 0) firstLegacyRecords = records;
+    const pagePack = {
+      snapshot_id: snapshotId,
+      page_index: pageIndex,
+      page_count: pageCount,
+      generated_at: nowSec(),
+      count: records.length,
+      records,
+      snapshot: true,
+    };
+    await env.ASSETS_BUCKET.put(
+      `delta-packs/${snapshotId}/page-${String(pageIndex).padStart(5, '0')}.json`,
+      JSON.stringify(pagePack),
+      { httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=31536000, immutable' } }
+    );
+    written += records.length;
+  }
+
+  if (written !== total) {
+    // Do not publish the new manifest: clients keep using the previous complete snapshot.
+    return { published: false, count: written, expected_count: total, reason: 'snapshot changed while paging; retry rebuild' };
+  }
+
+  const manifest = {
+    manifest: true,
+    snapshot: true,
+    snapshot_id: snapshotId,
+    generated_at: nowSec(),
+    count: total,
+    page_size: pageSize,
+    page_count: pageCount,
+    pages_key_prefix: `delta-packs/${snapshotId}/`,
+  };
+  const manifestBody = JSON.stringify(manifest);
+  // Publish the pointer only after every page has been written.
+  await env.ASSETS_BUCKET.put('delta-packs/latest-manifest.json', manifestBody, {
+    httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=60' }
+  });
+
+  // Keep a bounded legacy payload for older app versions; new versions use the manifest API.
+  const legacy = {
     dataset_id: datasetId || 'directory_snapshot',
     name: datasetName || 'Kashif Shield Global Directory',
-    generated_at: nowSec(),
-    count: records.length,
-    records,
+    generated_at: manifest.generated_at,
+    count: firstLegacyRecords.length,
+    records: firstLegacyRecords,
     snapshot: true,
-    truncated_at_10000: records.length === 10000,
+    truncated_at_10000: total > firstLegacyRecords.length,
+    manifest_available: true,
   };
-  const body = JSON.stringify(pack);
-  await env.ASSETS_BUCKET.put('delta-packs/snapshot.json', body, { httpMetadata: { contentType: 'application/json' } });
-  await env.ASSETS_BUCKET.put('delta-packs/latest.json', body, { httpMetadata: { contentType: 'application/json' } });
-  return { published: true, count: records.length, truncated: pack.truncated_at_10000 };
+  await env.ASSETS_BUCKET.put('delta-packs/latest.json', JSON.stringify(legacy), {
+    httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=300' }
+  });
+  await env.ASSETS_BUCKET.put('delta-packs/snapshot.json', JSON.stringify(legacy), {
+    httpMetadata: { contentType: 'application/json' }
+  });
+  return { published: true, snapshot_id: snapshotId, count: total, page_size: pageSize, page_count: pageCount, truncated: false };
 }
 
 async function handleAdminDatasetPreview(request, env) {
@@ -527,12 +592,12 @@ async function handleAdminDatasetUpload(request, env) {
     if (!previous) newUniqueCount++;
   }
   const totalBefore = await env.DB.prepare('SELECT COUNT(*) AS total FROM phone_records WHERE unlisted = 0').first();
-  if ((Number(totalBefore?.total) || 0) + newUniqueCount > 10000) {
+  if ((Number(totalBefore?.total) || 0) + newUniqueCount > 100000) {
     return jsonResponse({
-      error: 'تجاوزت القاعدة حد المزامنة الآمن الحالي (10,000 سجل). لم يتم حفظ أي تغيير. يلزم ترقية المزامنة إلى صفحات قبل قبول دفعة أكبر.',
+      error: 'تجاوزت القاعدة الحد الآمن الحالي للمزامنة المجزأة (100,000 سجل). لم يتم حفظ أي تغيير.',
       current_count: Number(totalBefore?.total) || 0,
       new_records: newUniqueCount,
-      limit: 10000,
+      limit: 100000,
     }, 409);
   }
   for (const r of records) {
@@ -594,12 +659,10 @@ async function handleAdminDatasetUpload(request, env) {
 async function handleAdminRebuildSnapshot(request, env) {
   const adminErr = requireAdminError(request, env);
   if (adminErr) return adminErr;
-  const total = await env.DB.prepare('SELECT COUNT(*) AS total FROM phone_records WHERE unlisted = 0').first();
-  const count = Number(total?.total) || 0;
-  if (count > 10000) {
-    return jsonResponse({ error: 'عدد السجلات تجاوز حد المزامنة الحالي؛ يلزم تفعيل المزامنة المجزأة أولًا.', count, limit: 10000 }, 409);
-  }
   const snapshot = await publishCurrentDirectorySnapshot(env, 'manual_rebuild', 'Manual directory rebuild');
+  if (!snapshot.published) {
+    return jsonResponse({ error: 'تعذر نشر لقطة مزامنة مكتملة. لم يتم تغيير مؤشر النسخة الحالية.', snapshot }, 409);
+  }
   await env.DB.prepare(
     'INSERT INTO admin_audit_logs (action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?)'
   ).bind('directory.rebuild', 'directory', 'current', JSON.stringify(snapshot), nowSec()).run();
@@ -668,13 +731,41 @@ async function handleAdminDeleteDataset(request, env, datasetId) {
   return jsonResponse({ ok: true, rolled_back: datasetId, restored, removed, skipped, global_snapshot: snapshot });
 }
 
-async function handleSyncDelta(env) {
+async function handleSyncDelta(env, url) {
+  const manifestOnly = url.searchParams.get('manifest') === '1';
+  const snapshotId = String(url.searchParams.get('snapshot_id') || '');
+  const pageParam = url.searchParams.get('page');
+  if (env.ASSETS_BUCKET && (manifestOnly || pageParam !== null)) {
+    const manifestObj = await env.ASSETS_BUCKET.get('delta-packs/latest-manifest.json');
+    if (!manifestObj) return jsonResponse({ error: 'لا توجد لقطة مزامنة منشورة بعد' }, 404);
+    const manifest = safeJsonParse(await new Response(manifestObj.body).text(), null);
+    if (!manifest || manifest.manifest !== true || manifest.snapshot !== true) {
+      return jsonResponse({ error: 'بيانات فهرس المزامنة غير صالحة' }, 503);
+    }
+    if (manifestOnly) {
+      return jsonResponse(manifest, 200, { 'Cache-Control': 'public, max-age=60' });
+    }
+    if (snapshotId !== manifest.snapshot_id) {
+      return jsonResponse({ error: 'نسخة المزامنة تغيرت؛ أعد طلب الفهرس', code: 'SNAPSHOT_EXPIRED' }, 409);
+    }
+    const pageIndex = Number(pageParam);
+    if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= Number(manifest.page_count)) {
+      return jsonResponse({ error: 'رقم صفحة المزامنة غير صالح' }, 400);
+    }
+    const key = `delta-packs/${manifest.snapshot_id}/page-${String(pageIndex).padStart(5, '0')}.json`;
+    const pageObj = await env.ASSETS_BUCKET.get(key);
+    if (!pageObj) return jsonResponse({ error: 'صفحة المزامنة غير موجودة؛ أعد بناء اللقطة' }, 503);
+    const pagePack = safeJsonParse(await new Response(pageObj.body).text(), null);
+    if (!pagePack || pagePack.snapshot_id !== manifest.snapshot_id || pagePack.page_index !== pageIndex || !Array.isArray(pagePack.records)) {
+      return jsonResponse({ error: 'صفحة المزامنة غير مكتملة أو غير صالحة' }, 503);
+    }
+    return jsonResponse(pagePack, 200, { 'Cache-Control': 'public, max-age=31536000, immutable' });
+  }
+
   if (env.ASSETS_BUCKET) {
     const obj = await env.ASSETS_BUCKET.get('delta-packs/latest.json');
     if (obj) {
-      const storedText = await new Response(obj.body).text();
-      const storedPack = safeJsonParse(storedText, null);
-      // Ignore legacy "last uploaded batch" objects; clients must receive a complete directory snapshot.
+      const storedPack = safeJsonParse(await new Response(obj.body).text(), null);
       if (storedPack?.snapshot === true && Array.isArray(storedPack.records)) {
         return jsonResponse(storedPack, 200, { 'Cache-Control': 'public, max-age=300' });
       }
@@ -1694,7 +1785,7 @@ export default {
       if (path === '/api/v1/admin/submissions/review' && method === 'POST') return await handleAdminReviewSubmission(request, env);
       if (path === '/api/v1/admin/analytics' && method === 'GET') return await handleAdminAnalytics(request, env);
       if (path === '/api/v1/admin/audit' && method === 'GET') return await handleAdminAudit(request, env, url);
-      if (path === '/api/v1/sync/delta' && method === 'GET') return await handleSyncDelta(env);
+      if (path === '/api/v1/sync/delta' && method === 'GET') return await handleSyncDelta(env, url);
 
       // Family AI Shield + Push Token Registration + Remote Hangup (all BOLA-protected!)
       if (path === '/api/v1/family/register-token' && method === 'POST') return await handleFamilyRegisterToken(request, env);
