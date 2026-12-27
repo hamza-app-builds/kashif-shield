@@ -502,8 +502,24 @@ async function handleAdminDatasetUpload(request, env) {
 
   const checksum = await sha256Hex(JSON.stringify(records));
   const now = nowSec();
+  const previousByPhone = new Map();
+  let newUniqueCount = 0;
   for (const r of records) {
     const previous = await env.DB.prepare('SELECT * FROM phone_records WHERE phone = ?').bind(r.phone).first();
+    previousByPhone.set(r.phone, previous || null);
+    if (!previous) newUniqueCount++;
+  }
+  const totalBefore = await env.DB.prepare('SELECT COUNT(*) AS total FROM phone_records WHERE unlisted = 0').first();
+  if ((Number(totalBefore?.total) || 0) + newUniqueCount > 10000) {
+    return jsonResponse({
+      error: 'تجاوزت القاعدة حد المزامنة الآمن الحالي (10,000 سجل). لم يتم حفظ أي تغيير. يلزم ترقية المزامنة إلى صفحات قبل قبول دفعة أكبر.',
+      current_count: Number(totalBefore?.total) || 0,
+      new_records: newUniqueCount,
+      limit: 10000,
+    }, 409);
+  }
+  for (const r of records) {
+    const previous = previousByPhone.get(r.phone);
     await env.DB.prepare(
       'INSERT INTO dataset_record_history (dataset_id, phone, previous_json) VALUES (?, ?, ?)'
     ).bind(datasetId, r.phone, previous ? JSON.stringify(previous) : null).run();
@@ -556,6 +572,21 @@ async function handleAdminDatasetUpload(request, env) {
     ok: true, dataset_id: datasetId, name: input.name, checksum,
     ai_filter_stats: stats, global_snapshot: snapshot,
   });
+}
+
+async function handleAdminRebuildSnapshot(request, env) {
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  const total = await env.DB.prepare('SELECT COUNT(*) AS total FROM phone_records WHERE unlisted = 0').first();
+  const count = Number(total?.total) || 0;
+  if (count > 10000) {
+    return jsonResponse({ error: 'عدد السجلات تجاوز حد المزامنة الحالي؛ يلزم تفعيل المزامنة المجزأة أولًا.', count, limit: 10000 }, 409);
+  }
+  const snapshot = await publishCurrentDirectorySnapshot(env, 'manual_rebuild', 'Manual directory rebuild');
+  await env.DB.prepare(
+    'INSERT INTO admin_audit_logs (action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?)'
+  ).bind('directory.rebuild', 'directory', 'current', JSON.stringify(snapshot), nowSec()).run();
+  return jsonResponse({ ok: true, snapshot });
 }
 
 async function handleAdminListDatasets(request, env) {
@@ -611,9 +642,12 @@ async function handleSyncDelta(env) {
   if (env.ASSETS_BUCKET) {
     const obj = await env.ASSETS_BUCKET.get('delta-packs/latest.json');
     if (obj) {
-      return new Response(obj.body, {
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, 'Cache-Control': 'public, max-age=300' },
-      });
+      const storedText = await new Response(obj.body).text();
+      const storedPack = safeJsonParse(storedText, null);
+      // Ignore legacy "last uploaded batch" objects; clients must receive a complete directory snapshot.
+      if (storedPack?.snapshot === true && Array.isArray(storedPack.records)) {
+        return jsonResponse(storedPack, 200, { 'Cache-Control': 'public, max-age=300' });
+      }
     }
   }
   const res = await env.DB.prepare(
@@ -1582,6 +1616,7 @@ export default {
 
       // Admin External Dataset Ingestion, Moderation Queue & Live Usage Analytics
       if (path === '/api/v1/admin/datasets/preview' && method === 'POST') return await handleAdminDatasetPreview(request, env);
+      if (path === '/api/v1/admin/datasets/rebuild-snapshot' && method === 'POST') return await handleAdminRebuildSnapshot(request, env);
       if (path === '/api/v1/admin/datasets/upload' && method === 'POST') return await handleAdminDatasetUpload(request, env);
       if (path === '/api/v1/admin/datasets' && method === 'GET') return await handleAdminListDatasets(request, env);
       if (path.startsWith('/api/v1/admin/datasets/') && method === 'DELETE') {
