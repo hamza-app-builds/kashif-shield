@@ -7,7 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 
 /**
- * Kashif Shield v2.8.0 — Android Security & Zero-Trust OTA Unit Verification Suite.
+ * Kashif Shield v2.9.0 — Android Security & Zero-Trust OTA Unit Verification Suite.
  * Runs directly on JVM in CI to prove:
  *  1. Empty/malformed SHA-256 updates are REJECTED (fail-closed)
  *  2. HTTP non-TLS updates are REJECTED
@@ -38,7 +38,7 @@ public class AndroidSecurityAuditTest {
     }
 
     public static void main(String[] args) throws Exception {
-        System.out.println("Running Kashif Shield v2.8.0 Android Security Audit Tests...");
+        System.out.println("Running Kashif Shield v2.9.0 Android Security Audit Tests...");
 
         // 1. Reject empty SHA-256
         OtaUpdater.UpdateInfo emptyHash = new OtaUpdater.UpdateInfo();
