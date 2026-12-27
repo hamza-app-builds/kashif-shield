@@ -672,4 +672,47 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
     assert.equal(rebuild.status, 200);
     assert.equal(rebuild.data.snapshot.published, true);
   });
+
+  await t.test('12. Overlapping dataset rollback must happen newest-first', async () => {
+    async function importOne(name, displayName) {
+      return req(env, '/api/v1/admin/datasets/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+        body: JSON.stringify({
+          name,
+          source: 'https://example.org/' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+          license: 'CC0 test fixture',
+          format: 'json',
+          records: [{ phone: '01055550001', name_ar: displayName, category: 'business', city: 'القاهرة' }],
+        }),
+      });
+    }
+    const first = await importOne('Overlap A', 'النسخة الأولى');
+    const second = await importOne('Overlap B', 'النسخة الثانية');
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+
+    const blocked = await req(env, '/api/v1/admin/datasets/' + first.data.dataset_id, {
+      method: 'DELETE',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(blocked.status, 409);
+
+    const rollbackSecond = await req(env, '/api/v1/admin/datasets/' + second.data.dataset_id, {
+      method: 'DELETE',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(rollbackSecond.status, 200);
+
+    const restoredFirst = await req(env, '/api/v1/lookup?phone=01055550001');
+    assert.equal(restoredFirst.data.name_ar, 'النسخة الأولى');
+
+    const rollbackFirst = await req(env, '/api/v1/admin/datasets/' + first.data.dataset_id, {
+      method: 'DELETE',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(rollbackFirst.status, 200);
+    const removed = await req(env, '/api/v1/lookup?phone=01055550001');
+    assert.equal(removed.data.found, false);
+  });
 });
