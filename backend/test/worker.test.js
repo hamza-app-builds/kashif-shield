@@ -283,6 +283,26 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
     assert.equal(delta.status, 200);
     assert.equal(delta.data.count, 3);
 
+    const manifest = await req(env, '/api/v1/sync/delta?manifest=1');
+    assert.equal(manifest.status, 200);
+    assert.equal(manifest.data.manifest, true);
+    assert.equal(manifest.data.count, 3);
+    assert.equal(manifest.data.page_size, 500);
+    assert.equal(manifest.data.page_count, 1);
+
+    const page = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=0');
+    assert.equal(page.status, 200);
+    assert.equal(page.data.snapshot_id, manifest.data.snapshot_id);
+    assert.equal(page.data.page_index, 0);
+    assert.equal(page.data.records.length, 3);
+
+    const stalePage = await req(env, '/api/v1/sync/delta?snapshot_id=stale-snapshot&page=0');
+    assert.equal(stalePage.status, 409);
+    assert.equal(stalePage.data.code, 'SNAPSHOT_EXPIRED');
+
+    const invalidPage = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=9');
+    assert.equal(invalidPage.status, 400);
+
     const listed = await req(env, '/api/v1/admin/datasets', {
       headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
     });
