@@ -804,6 +804,12 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.9.0 Security & AP
     });
     assert.equal(rebuilt.status, 200);
     assert.equal(rebuilt.data.snapshot.building, true);
+    const unauthorizedStep = await req(env, '/api/v1/admin/datasets/snapshot/next', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ snapshot_id: rebuilt.data.snapshot.snapshot_id }),
+    });
+    assert.equal(unauthorizedStep.status, 401);
     const completedBuild = await finishSnapshot(env, rebuilt.data.snapshot);
     assert.equal(completedBuild.published, true);
     assert.ok(completedBuild.count >= 2001);
