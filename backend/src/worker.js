@@ -951,6 +951,37 @@ async function handleStoreLatest(env, url) {
   return jsonResponse(app);
 }
 
+async function handleAdminUploadAppFile(request, env) {
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  if (!env.ASSETS_BUCKET) return jsonResponse({ error: 'تخزين R2 غير مربوط بالخادم' }, 503);
+
+  const slug = String(request.headers.get('X-App-Slug') || '').toLowerCase();
+  const version = String(request.headers.get('X-App-Version') || '').trim();
+  if (!/^[a-z0-9][a-z0-9-_]{1,63}$/.test(slug) || !/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-zA-Z0-9.-]+)?$/.test(version)) {
+    return jsonResponse({ error: 'معرّف التطبيق أو رقم الإصدار غير صالح' }, 400);
+  }
+  const declaredLength = Number(request.headers.get('Content-Length') || 0);
+  if (declaredLength > 50 * 1024 * 1024) return jsonResponse({ error: 'الحد الأقصى لحجم APK هو 50 ميجابايت' }, 413);
+
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.length < 4 || bytes.length > 50 * 1024 * 1024) {
+    return jsonResponse({ error: 'حجم ملف APK غير صالح أو يتجاوز 50 ميجابايت' }, 400);
+  }
+  // APK is a ZIP container. Reject obvious non-APK payloads before writing to R2.
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 0x03 || bytes[3] !== 0x04) {
+    return jsonResponse({ error: 'الملف لا يحمل ترويسة ZIP متوقعة لملف APK' }, 415);
+  }
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  const key = `apks/${slug}-${version}.apk`;
+  await env.ASSETS_BUCKET.put(key, bytes, {
+    httpMetadata: { contentType: 'application/vnd.android.package-archive' },
+    customMetadata: { sha256, version, slug },
+  });
+  return jsonResponse({ ok: true, slug, version, apk_r2_key: key, apk_sha256: sha256, apk_size_bytes: bytes.length });
+}
+
 async function handleAdminPublishApp(request, env) {
   if (!isAdminAuthorized(request, env)) {
     return jsonResponse({ error: 'غير مصرح' }, 401);
@@ -1671,6 +1702,7 @@ export default {
       // Cloudflare Storefront & OTA Updater
       if (path === '/api/v1/store/apps' && method === 'GET') return await handleStoreApps(env);
       if (path === '/api/v1/store/latest' && method === 'GET') return await handleStoreLatest(env, url);
+      if (path === '/api/v1/admin/store/apps/upload' && method === 'POST') return await handleAdminUploadAppFile(request, env);
       if (path === '/api/v1/admin/store/apps' && method === 'POST') return await handleAdminPublishApp(request, env);
       if (path.startsWith('/api/v1/store/download/') && method === 'GET') {
         return await handleStoreDownload(env, path.split('/').pop());
