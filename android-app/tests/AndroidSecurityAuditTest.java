@@ -119,6 +119,24 @@ public class AndroidSecurityAuditTest {
         assertTrue("SettingsStore encrypts Device Token via Android Keystore SecureTokenStore",
                 settings.contains("SecureTokenStore") && settings.contains("secureVault.getSecret(\"device_token\")"));
 
+        String apiClient = new String(Files.readAllBytes(Paths.get(
+                "app/src/main/java/com/kashif/shield/data/CloudflareApiClient.java")), StandardCharsets.UTF_8);
+        assertTrue("CloudflareApiClient supports paged directory manifest and page requests",
+                apiClient.contains("fetchDeltaSyncManifest()")
+                        && apiClient.contains("fetchDeltaSyncPage(String snapshotId, int pageIndex)"));
+
+        assertTrue("Android stores a completed snapshot checkpoint to avoid repeat mobile-data downloads",
+                settings.contains("last_directory_snapshot_id")
+                        && mainAct.contains("prefs.setLastDirectorySnapshotId(snapshotId);"));
+
+        String gradle = new String(Files.readAllBytes(Paths.get("app/build.gradle")), StandardCharsets.UTF_8);
+        String ota = new String(Files.readAllBytes(Paths.get(
+                "app/src/main/java/com/kashif/shield/updater/OtaUpdater.java")), StandardCharsets.UTF_8);
+        assertTrue("v2.9.0 release version is aligned across Gradle and OTA updater",
+                gradle.contains("versionCode 8") && gradle.contains("versionName \"2.9.0\"")
+                        && ota.contains("CURRENT_VERSION_CODE = 8")
+                        && ota.contains("CURRENT_VERSION_NAME = \"2.9.0\""));
+
         System.out.println("==================================================");
         System.out.println("✅ ALL " + passed + " ANDROID SECURITY AUDIT TESTS PASSED!");
         System.out.println("==================================================");
