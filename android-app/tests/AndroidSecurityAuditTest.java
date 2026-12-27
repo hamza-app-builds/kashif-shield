@@ -119,6 +119,14 @@ public class AndroidSecurityAuditTest {
         assertTrue("SettingsStore encrypts Device Token via Android Keystore SecureTokenStore",
                 settings.contains("SecureTokenStore") && settings.contains("secureVault.getSecret(\"device_token\")"));
 
+        String localDb = new String(Files.readAllBytes(Paths.get(
+                "app/src/main/java/com/kashif/shield/data/KashifDbHelper.java")), StandardCharsets.UTF_8);
+        assertTrue("Cloud directory pages are staged separately and swapped atomically after complete sync",
+                localDb.contains("cloud_directory_staging")
+                        && localDb.contains("commitCloudDirectorySnapshot()")
+                        && localDb.contains("INSERT INTO cloud_directory_cache SELECT * FROM cloud_directory_staging")
+                        && mainAct.contains("db.commitCloudDirectorySnapshot();"));
+
         String apiClient = new String(Files.readAllBytes(Paths.get(
                 "app/src/main/java/com/kashif/shield/data/CloudflareApiClient.java")), StandardCharsets.UTF_8);
         assertTrue("CloudflareApiClient supports paged directory manifest and page requests",
