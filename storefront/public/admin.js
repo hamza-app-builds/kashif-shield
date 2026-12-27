@@ -95,7 +95,7 @@
   $('ds-file').addEventListener('change',async ev=>{
     state.records=[];state.preview=null;state.sqliteDb=null;$('publish-dataset').disabled=true;$('sqlite-options').classList.add('hidden');
     const f=ev.target.files?.[0];if(!f)return;
-    if(f.size>30*1024*1024){msg('dataset-message','حجم الملف أكبر من 30 ميجابايت.','error');return;}
+    if(f.size>5*1024*1024){msg('dataset-message','حجم الملف أكبر من 5 ميجابايت؛ قسّم القاعدة إلى ملفات أصغر.','error');return;}
     try{
       const ext=f.name.split('.').pop().toLowerCase();
       if(['db','sqlite','sqlite3'].includes(ext)){
