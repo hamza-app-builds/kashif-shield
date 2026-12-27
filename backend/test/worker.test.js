@@ -10,9 +10,11 @@ function createMockD1() {
   const m1 = path.resolve(import.meta.dirname, '../migrations/0001_schema.sql');
   const m2 = path.resolve(import.meta.dirname, '../migrations/0002_moderation_and_push.sql');
   const m3 = path.resolve(import.meta.dirname, '../migrations/0003_auth_otp_and_sessions.sql');
+  const m4 = path.resolve(import.meta.dirname, '../migrations/0004_admin_dataset_governance.sql');
   db.exec(fs.readFileSync(m1, 'utf8'));
   db.exec(fs.readFileSync(m2, 'utf8'));
   db.exec(fs.readFileSync(m3, 'utf8'));
+  db.exec(fs.readFileSync(m4, 'utf8'));
 
   return {
     prepare(sql) {
@@ -222,6 +224,35 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
       '19623,البنك الأهلي المصري,NBE Official,مصر,true',
     ].join('\n');
 
+    const preview = await req(env, '/api/v1/admin/datasets/preview', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Token': 'secret-admin-key-2026-prod',
+      },
+      body: JSON.stringify({
+        name: 'Egypt Verified & Test Dataset',
+        source: 'https://example.org/verified-directory',
+        license: 'CC0 test fixture',
+        format: 'csv',
+        content: csv,
+      }),
+    });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.data.publishable, true);
+    assert.equal(preview.data.stats.cleanCount, 3);
+    const beforePublish = await req(env, '/api/v1/admin/datasets', {
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(beforePublish.data.datasets.length, 0);
+
+    const missingLicense = await req(env, '/api/v1/admin/datasets/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: JSON.stringify({ name: 'No provenance', format: 'csv', content: csv }),
+    });
+    assert.equal(missingLicense.status, 400);
+
     const { status, data } = await req(env, '/api/v1/admin/datasets/upload', {
       method: 'POST',
       headers: {
@@ -230,6 +261,8 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
       },
       body: JSON.stringify({
         name: 'Egypt Verified & Test Dataset',
+        source: 'https://example.org/verified-directory',
+        license: 'CC0 test fixture',
         format: 'csv',
         content: csv,
       }),
@@ -249,6 +282,15 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
     const delta = await req(env, '/api/v1/sync/delta');
     assert.equal(delta.status, 200);
     assert.equal(delta.data.count, 3);
+
+    const listed = await req(env, '/api/v1/admin/datasets', {
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.data.datasets[0].source, 'https://example.org/verified-directory');
+    assert.equal(listed.data.datasets[0].license, 'CC0 test fixture');
+    assert.equal(listed.data.datasets[0].checksum.length, 64);
+    assert.equal(delta.data.snapshot, true);
   });
 
   await t.test('4. Community Opt-In Sync + Authenticated My Tags + Ghost Mode (REQUIRE_DEVICE_AUTH=1)', async () => {
