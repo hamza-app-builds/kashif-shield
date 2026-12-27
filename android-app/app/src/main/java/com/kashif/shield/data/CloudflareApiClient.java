@@ -12,14 +12,22 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Lightweight zero-dependency HTTP client communicating with Cloudflare Workers Edge API.
+ * Kashif Shield v2.6.0 Cloudflare Workers Edge HTTP Client.
+ * Supports Bearer device auth, real Unlist API, Profile registration, Scam reports,
+ * Business submissions, Name/City/Category directory search, and Family Push Token sync.
  */
 public class CloudflareApiClient {
 
     private final String baseUrl;
+    private final String bearerToken;
 
     public CloudflareApiClient(String baseUrl) {
+        this(baseUrl, "");
+    }
+
+    public CloudflareApiClient(String baseUrl, String bearerToken) {
         this.baseUrl = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
+        this.bearerToken = bearerToken == null ? "" : bearerToken.trim();
     }
 
     public boolean isConfigured() {
@@ -31,7 +39,8 @@ public class CloudflareApiClient {
         HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + pathAndQuery).openConnection();
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(4500);
-        conn.setReadTimeout(6000);
+        conn.setReadTimeout(6500);
+        if (!bearerToken.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
         return readJson(conn);
     }
 
@@ -43,6 +52,7 @@ public class CloudflareApiClient {
         conn.setReadTimeout(8000);
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        if (!bearerToken.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
         byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
         try (OutputStream os = conn.getOutputStream()) {
             os.write(bytes);
@@ -57,8 +67,63 @@ public class CloudflareApiClient {
         return get(q);
     }
 
+    public JSONObject searchDirectory(String query, String city, String category) throws Exception {
+        String q = "/api/v1/search?q=" + enc(query)
+                + "&city=" + enc(city)
+                + "&category=" + enc(category);
+        return get(q);
+    }
+
     public JSONObject getMyTags(String myPhone) throws Exception {
         return get("/api/v1/my-tags?phone=" + enc(myPhone));
+    }
+
+    public JSONObject unlistMyNumber(String phone) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("phone", phone);
+        return post("/api/v1/privacy/unlist", body);
+    }
+
+    public JSONObject updateMyProfile(String phone, String nameAr, String city, String category, String website, String email) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("phone", phone);
+        body.put("name_ar", nameAr);
+        body.put("city", city);
+        body.put("category", category);
+        body.put("website", website);
+        body.put("email", email);
+        return post("/api/v1/profile/update", body);
+    }
+
+    public JSONObject reportScamOrTag(String phone, String reasonOrName, boolean isSpam, String reporterPhone) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("phone", phone);
+        body.put("name", reasonOrName);
+        body.put("is_spam", isSpam);
+        body.put("category", isSpam ? "scam" : "personal");
+        body.put("reporter_phone", reporterPhone);
+        return post("/api/v1/tags/report", body);
+    }
+
+    public JSONObject submitBusiness(String phone, String nameAr, String category, String city, String address, String website, String submittedBy) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("phone", phone);
+        body.put("name_ar", nameAr);
+        body.put("category", category);
+        body.put("city", city);
+        body.put("address", address);
+        body.put("website", website);
+        body.put("submitted_by", submittedBy);
+        body.put("source_channel", "android");
+        return post("/api/v1/submissions/business", body);
+    }
+
+    public JSONObject registerFamilyPushToken(String phone, String deviceId, String fcmToken) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("phone", phone);
+        body.put("device_id", deviceId);
+        body.put("fcm_token", fcmToken);
+        return post("/api/v1/family/register-token", body);
     }
 
     public JSONObject fetchDeltaSyncPack() throws Exception {

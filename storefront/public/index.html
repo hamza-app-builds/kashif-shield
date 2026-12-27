@@ -20,8 +20,9 @@
       </div>
       <nav class="nav-tabs" role="tablist">
         <button class="nav-btn active" data-tab="store">المتجر الرسمي</button>
-        <button class="nav-btn" data-tab="lookup">ابحث عن رقم / مسميني إيه</button>
-        <button class="nav-btn" data-tab="admin-db">لوحة قواعد البيانات والـ AI</button>
+        <button class="nav-btn" data-tab="lookup">بحث بالرقم أو الاسم</button>
+        <button class="nav-btn" data-tab="admin-db">قواعد البيانات والـ AI</button>
+        <button class="nav-btn" data-tab="admin-mod">المراجعة والإحصائيات</button>
         <button class="nav-btn" data-tab="admin-apps">إدارة التطبيقات</button>
       </nav>
     </div>
@@ -33,19 +34,20 @@
       <div class="hero-card">
         <div class="hero-copy">
           <div class="badge-row">
-            <span class="badge emerald">الإصدار الاحترافي v2.5.0 للأندرويد</span>
-            <span class="badge gold">شاشة اتصال ذكية • AI صوتي لحظي • تشفير AES-256</span>
+            <span class="badge emerald">الإصدار المتكامل v2.6.0 للأندرويد</span>
+            <span class="badge gold">شاشة اتصال ذكية • نغمات إنذار • وضع كبار السن • AES-256</span>
             <span class="badge blue">تحديث تلقائي داخل التطبيق (OTA)</span>
           </div>
           <h2>تطبيق واحد يغنيك عن تروكولر وجيت كونتاكت ومسجل المكالمات ومنظم الرسائل</h2>
           <p>
-            كاشف متصل فوري مع <strong>161+ سجل عربي موثق أوفلاين من أول ثانية</strong>، شاشة اتصال بديلة كاملة (`InCallUI`) مع
+            كاشف متصل فوري مع بحث بالرقم والاسم والمدينة، شاشة اتصال بديلة كاملة مع
             <strong>أيقونة نوتس 📝 بجوار كل اسم</strong>، تسجيل ذكي ثنائي الطرف (تعطيل AEC + مضخّم AGC + مراقب OEM)،
-            كشف احتيال صوتي لحظي + فخ الـ OTP + <strong>3 نغمات إنذار مخصصة وتنبيه ناطق بالعربية</strong>، تشفير AES-256-GCM، و<strong>درع العائلة</strong>!
+            كشف احتيال صوتي لحظي + فخ الـ OTP + <strong>3 نغمات إنذار مخصصة وتنبيه ناطق بالعربية</strong>،
+            شاشات تسجيل اسمي وإضافة نشاطي وبلاغ نصب وإخفاء رقمي، معالج صلاحيات عربي تدريجي، و<strong>درع العائلة</strong>!
           </p>
           <div class="cta-row">
-            <a id="primary-download-btn" class="btn primary" href="./releases/kashif-shield-v2.5.0.apk" download>
-              ⬇️ تحميل كاشف شيلد v2.5.0 (APK مباشر)
+            <a id="primary-download-btn" class="btn primary" href="./releases/kashif-shield-v2.6.0.apk" download>
+              ⬇️ تحميل كاشف شيلد v2.6.0 (APK مباشر)
             </a>
             <button class="btn secondary" id="btn-show-install-guide">
               📖 طريقة التثبيت الآمن خارج جوجل بلاي
@@ -194,6 +196,21 @@
 
         <div id="ai-filter-stats" class="stats-grid hidden"></div>
         <div id="ai-filter-preview" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3.5: ADMIN MODERATION QUEUE & LIVE USAGE ANALYTICS -->
+    <section id="tab-admin-mod" class="tab-panel">
+      <div class="glass-card">
+        <h3>📊 إحصائيات الاستخدام الحية ولوحة مراجعة الطلبات (الأنشطة، البلاغات، طلبات الحذف)</h3>
+        <p class="muted">متصل بـ <code>/api/v1/admin/analytics</code> و <code>/api/v1/admin/submissions</code> — يتطلب إدخال رابط Cloudflare API ومفتاح الإدارة.</p>
+        <div class="cta-row">
+          <button id="btn-load-analytics" class="btn primary">📊 تحديث الإحصائيات والطلبات المعلّقة</button>
+        </div>
+        <div id="admin-analytics-stats" class="stats-grid"></div>
+        <div id="admin-top-tables" class="table-wrap"></div>
+        <h4 style="margin-top:20px">📋 طلبات بانتظار المراجعة (أنشطة تجارية وبلاغات نصب)</h4>
+        <div id="admin-submissions-list" class="table-wrap"></div>
       </div>
     </section>
 

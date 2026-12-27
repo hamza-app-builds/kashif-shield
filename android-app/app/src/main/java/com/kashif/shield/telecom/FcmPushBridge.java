@@ -19,7 +19,17 @@ public class FcmPushBridge {
 
     public static void onNewFcmToken(Context ctx, String token) {
         if (token == null || token.trim().isEmpty()) return;
-        new SettingsStore(ctx).setFcmToken(token.trim());
+        SettingsStore prefs = new SettingsStore(ctx);
+        prefs.setFcmToken(token.trim());
+        com.kashif.shield.data.CloudflareApiClient api =
+                new com.kashif.shield.data.CloudflareApiClient(prefs.getApiBaseUrl(), prefs.getDeviceToken());
+        if (api.isConfigured()) {
+            java.util.concurrent.Executors.newSingleThreadExecutor().execute(() -> {
+                try {
+                    api.registerFamilyPushToken(prefs.getUserPhone(), android.os.Build.MODEL, token.trim());
+                } catch (Exception ignored) {}
+            });
+        }
     }
 
     public static void handleIncomingDataMessage(Context ctx, Map<String, String> data) {

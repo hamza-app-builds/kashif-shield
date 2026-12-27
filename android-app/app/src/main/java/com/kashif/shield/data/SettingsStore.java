@@ -77,4 +77,50 @@ public class SettingsStore {
 
     public String getFcmToken() { return sp.getString("fcm_token", ""); }
     public void setFcmToken(String t) { sp.edit().putString("fcm_token", t == null ? "" : t).apply(); }
+
+    public boolean isSeniorLargeFont() { return sp.getBoolean("senior_large_font", false); }
+    public void setSeniorLargeFont(boolean v) { sp.edit().putBoolean("senior_large_font", v).apply(); }
+
+    public boolean isLightTheme() { return sp.getBoolean("light_theme", false); }
+    public void setLightTheme(boolean v) { sp.edit().putBoolean("light_theme", v).apply(); }
+
+    public boolean isPrivacyAccepted() { return sp.getBoolean("privacy_accepted", false); }
+    public void setPrivacyAccepted(boolean v) { sp.edit().putBoolean("privacy_accepted", v).apply(); }
+
+    public org.json.JSONObject exportSettingsJson() {
+        org.json.JSONObject o = new org.json.JSONObject();
+        try {
+            o.put("api_base_url", getApiBaseUrl());
+            o.put("user_phone", getUserPhone());
+            o.put("user_name", getUserName());
+            o.put("ghost_mode", isGhostMode());
+            o.put("auto_block_spam", isAutoBlockSpam());
+            o.put("senior_auto_protect", isSeniorAutoProtect());
+            o.put("recording_mode", getRecordingMode());
+            o.put("notes_retention_days", getNotesRetentionDays());
+            o.put("biometric_lock", isBiometricLockEnabled());
+            o.put("alarm_override_silent", isAlarmOverrideSilent());
+            o.put("arabic_voice_alert", isArabicVoiceAlertEnabled());
+            o.put("senior_large_font", isSeniorLargeFont());
+            o.put("light_theme", isLightTheme());
+        } catch (Exception ignored) {}
+        return o;
+    }
+
+    public void importSettingsJson(org.json.JSONObject o) {
+        if (o == null) return;
+        if (o.has("api_base_url")) setApiBaseUrl(o.optString("api_base_url"));
+        if (o.has("user_phone")) setUserPhone(o.optString("user_phone"));
+        if (o.has("user_name")) setUserName(o.optString("user_name"));
+        if (o.has("ghost_mode")) setGhostMode(o.optBoolean("ghost_mode"));
+        if (o.has("auto_block_spam")) setAutoBlockSpam(o.optBoolean("auto_block_spam"));
+        if (o.has("senior_auto_protect")) setSeniorAutoProtect(o.optBoolean("senior_auto_protect"));
+        if (o.has("recording_mode")) setRecordingMode(o.optString("recording_mode"));
+        if (o.has("notes_retention_days")) setNotesRetentionDays(o.optInt("notes_retention_days", 30));
+        if (o.has("biometric_lock")) setBiometricLockEnabled(o.optBoolean("biometric_lock"));
+        if (o.has("alarm_override_silent")) setAlarmOverrideSilent(o.optBoolean("alarm_override_silent", true));
+        if (o.has("arabic_voice_alert")) setArabicVoiceAlertEnabled(o.optBoolean("arabic_voice_alert", true));
+        if (o.has("senior_large_font")) setSeniorLargeFont(o.optBoolean("senior_large_font", false));
+        if (o.has("light_theme")) setLightTheme(o.optBoolean("light_theme", false));
+    }
 }

@@ -8,10 +8,10 @@ const BUILTIN_APPS = [
     slug: 'kashif-shield',
     name_ar: 'كاشف شيلد — Kashif Shield',
     tagline_ar: 'كاشف المتصل والذكاء الاصطناعي المحلي ودرع الحماية العائلية',
-    description_ar: 'الإصدار الاحترافي v2.5.0: شاشة اتصال بديلة كاملة (InCallService)، 161+ رقم عربي أوفلاين، نوتس AI + تشفير AES-256، تسجيل ثنائي الطرف (No-AEC+AGC+OEM)، كشف احتيال صوتي لحظي، 3 نغمات إنذار مخصصة، بطاقة QR لدرع العائلة، ومحاسب مصاريف بالرسوم البيانية.',
-    latest_version: '2.5.0',
+    description_ar: 'الإصدار v2.6.0 الكامل: شاشة اتصال بديلة، بحث بالرقم/الاسم/المدينة، شاشات تسجيل اسمي وإضافة نشاطي وبلاغ نصب وإخفاء رقمي، معالج صلاحيات عربي، سياسة خصوصية، وضع كبار السن، نغمات إنذار مخصصة، وتشفر AES-256.',
+    latest_version: '2.6.0',
     category: 'الحماية والاتصالات',
-    apk_download_url: './releases/kashif-shield-v2.5.0.apk',
+    apk_download_url: './releases/kashif-shield-v2.6.0.apk',
     downloads_count: 1,
   },
   {
@@ -307,5 +307,78 @@ document.getElementById('btn-publish-app')?.addEventListener('click', async () =
   });
   statusEl.innerHTML = `<pre>${JSON.stringify(await res.json(), null, 2)}</pre>`;
 });
+
+async function loadAdminAnalyticsAndQueue() {
+  const api = getApiBase();
+  const token = document.getElementById('admin-token')?.value?.trim() || '';
+  const statsEl = document.getElementById('admin-analytics-stats');
+  const topEl = document.getElementById('admin-top-tables');
+  const listEl = document.getElementById('admin-submissions-list');
+  if (!api) {
+    statsEl.innerHTML = '<div class="stat-box">أدخل رابط Cloudflare API في تبويب البحث أولاً</div>';
+    return;
+  }
+  const headers = { 'X-Admin-Token': token };
+  const [aRes, sRes] = await Promise.all([
+    fetch(`${api}/api/v1/admin/analytics`, { headers }),
+    fetch(`${api}/api/v1/admin/submissions?status=pending`, { headers }),
+  ]);
+  const aData = await aRes.json();
+  const sData = await sRes.json();
+  const s = aData.summary || {};
+
+  statsEl.innerHTML = `
+    <div class="stat-box"><strong>${s.total_callers ?? 0}</strong>إجمالي الأرقام</div>
+    <div class="stat-box"><strong>${s.verified_callers ?? 0}</strong>أنشطة موثّقة</div>
+    <div class="stat-box danger"><strong>${s.flagged_scams ?? 0}</strong>أرقام احتيال مرصودة</div>
+    <div class="stat-box"><strong>${s.total_lookups ?? 0}</strong>عمليات بحث</div>
+    <div class="stat-box"><strong>${s.active_family_links ?? 0}</strong>روابط درع العائلة</div>
+    <div class="stat-box"><strong>${s.pending_submissions ?? 0}</strong>طلبات بانتظار المراجعة</div>
+  `;
+
+  topEl.innerHTML = `
+    <h4>🔥 أكثر الأرقام بحثاً & أكثر أرقام النصب إبلاغاً</h4>
+    <table>
+      <thead><tr><th>الرقم</th><th>الاسم / الوصف</th><th>بلاغات / خطر</th></tr></thead>
+      <tbody>
+        ${(aData.top_reported_scams || []).map((r) => `<tr><td>${r.phone}</td><td>${r.name_ar || '-'}</td><td>${r.report_count} بلاغ (${r.spam_score}%)</td></tr>`).join('')}
+      </tbody>
+    </table>
+  `;
+
+  const subs = sData.submissions || [];
+  listEl.innerHTML = subs.length === 0
+    ? '<p class="muted">لا توجد طلبات معلّقة حالياً ✅</p>'
+    : `<table>
+        <thead><tr><th>النوع</th><th>الرقم</th><th>الاسم / الملاحظة</th><th>المصدر</th><th>قرار الإدارة</th></tr></thead>
+        <tbody>
+          ${subs.map((sub) => `
+            <tr>
+              <td>${sub.submission_type}</td>
+              <td>${sub.phone}</td>
+              <td>${sub.name_ar || sub.notes || '-'} (${sub.city || ''})</td>
+              <td>${sub.source_channel}</td>
+              <td>
+                <button class="btn primary" data-review-id="${sub.id}" data-decision="approved">✅ موافقة</button>
+                <button class="btn secondary" data-review-id="${sub.id}" data-decision="rejected">❌ رفض</button>
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>`;
+
+  listEl.querySelectorAll('[data-review-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await fetch(`${api}/api/v1/admin/submissions/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token },
+        body: JSON.stringify({ submission_id: btn.dataset.reviewId, decision: btn.dataset.decision }),
+      });
+      loadAdminAnalyticsAndQueue();
+    });
+  });
+}
+
+document.getElementById('btn-load-analytics')?.addEventListener('click', loadAdminAnalyticsAndQueue);
 
 renderCatalog(BUILTIN_APPS);

@@ -91,6 +91,7 @@ public class EncryptedNotesVault {
         payload.put("exported_at", System.currentTimeMillis());
         payload.put("count", notes.size());
         payload.put("notes", arr);
+        payload.put("settings", new SettingsStore(ctx).exportSettingsJson());
 
         String encrypted = encryptJson(payload.toString(), password);
         File dir = new File(ctx.getFilesDir(), "vault_backups");
@@ -111,6 +112,9 @@ public class EncryptedNotesVault {
         }
         String plain = decryptJson(new String(bytes, StandardCharsets.UTF_8), password);
         JSONObject payload = new JSONObject(plain);
+        if (payload.has("settings")) {
+            new SettingsStore(ctx).importSettingsJson(payload.optJSONObject("settings"));
+        }
         JSONArray arr = payload.optJSONArray("notes");
         if (arr == null) return 0;
 

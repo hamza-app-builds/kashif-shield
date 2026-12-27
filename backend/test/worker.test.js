@@ -7,8 +7,10 @@ import worker from '../src/worker.js';
 
 function createMockD1() {
   const db = new DatabaseSync(':memory:');
-  const schemaPath = path.resolve(import.meta.dirname, '../migrations/0001_schema.sql');
-  db.exec(fs.readFileSync(schemaPath, 'utf8'));
+  const m1 = path.resolve(import.meta.dirname, '../migrations/0001_schema.sql');
+  const m2 = path.resolve(import.meta.dirname, '../migrations/0002_moderation_and_push.sql');
+  db.exec(fs.readFileSync(m1, 'utf8'));
+  db.exec(fs.readFileSync(m2, 'utf8'));
 
   return {
     prepare(sql) {
@@ -287,5 +289,85 @@ test('Full end-to-end Kashif Shield Cloudflare Workers API flow', async (t) => {
     assert.equal(tg.data.ok, true);
     assert.ok(tg.data.preview_reply.includes('تحذير احتيال مؤكد'));
     assert.ok(tg.data.preview_reply.includes('فودافون مصر'));
+  });
+
+  await t.test('8. Business Submission -> Admin Moderation Approval -> Name/City Directory Search', async () => {
+    const sub = await req(env, '/api/v1/submissions/business', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: '01188776655',
+        name_ar: 'مركز الشفاء الطبي الحديث',
+        category: 'medical',
+        city: 'الإسكندرية',
+      }),
+    });
+    assert.equal(sub.status, 200);
+    assert.equal(sub.data.status, 'pending');
+
+    const pending = await req(env, '/api/v1/admin/submissions?status=pending', {
+      headers: { 'X-Admin-Token': 'secret-admin-key' },
+    });
+    assert.equal(pending.status, 200);
+    assert.ok(pending.data.submissions.some((s) => s.id === sub.data.submission_id));
+
+    const approve = await req(env, '/api/v1/admin/submissions/review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key' },
+      body: JSON.stringify({ submission_id: sub.data.submission_id, decision: 'approved' }),
+    });
+    assert.equal(approve.status, 200);
+
+    const search = await req(env, '/api/v1/search?q=الشفاء&city=الإسكندرية&category=medical');
+    assert.equal(search.status, 200);
+    assert.equal(search.data.count, 1);
+    assert.equal(search.data.results[0].verified, 1);
+  });
+
+  await t.test('9. Family Push Token Registration & Admin Live Usage Analytics', async () => {
+    const tok = await req(env, '/api/v1/family/register-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: '01011112222',
+        device_id: 'guardian_s24',
+        fcm_token: 'fcm_live_token_abcdef123456',
+      }),
+    });
+    assert.equal(tok.status, 200);
+    assert.equal(tok.data.registered, true);
+
+    const analytics = await req(env, '/api/v1/admin/analytics', {
+      headers: { 'X-Admin-Token': 'secret-admin-key' },
+    });
+    assert.equal(analytics.status, 200);
+    assert.ok(analytics.data.summary.total_callers >= 3);
+    assert.ok(analytics.data.summary.active_family_links >= 1);
+  });
+
+  await t.test('10. Upgraded Interactive Telegram Bot (/search, /report, /business, /unlist)', async () => {
+    const tgSearch = await req(env, '/api/v1/telegram/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { chat: { id: 101 }, text: '/search الشفاء' } }),
+    });
+    assert.equal(tgSearch.status, 200);
+    assert.ok(tgSearch.data.preview_reply.includes('مركز الشفاء الطبي'));
+
+    const tgBiz = await req(env, '/api/v1/telegram/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { chat: { id: 101 }, text: '/business 01544332211 | صيدلية الرحمة | طنطا' } }),
+    });
+    assert.equal(tgBiz.status, 200);
+    assert.ok(tgBiz.data.preview_reply.includes('صيدلية الرحمة'));
+
+    const tgUnlist = await req(env, '/api/v1/telegram/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { chat: { id: 101 }, text: '/unlist 01188776655' } }),
+    });
+    assert.equal(tgUnlist.status, 200);
+    assert.ok(tgUnlist.data.preview_reply.includes('تم إخفاء الرقم'));
   });
 });

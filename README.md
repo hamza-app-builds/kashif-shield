@@ -43,7 +43,9 @@ npx wrangler r2 bucket create kashif-shield-assets
 ضع معرّف `database_id` و `kv id` في `backend/wrangler.toml` ثم نفّذ:
 ```bash
 npx wrangler d1 execute kashif-shield-db --remote --file=./migrations/0001_schema.sql
+npx wrangler d1 execute kashif-shield-db --remote --file=./migrations/0002_moderation_and_push.sql
 npx wrangler secret put ADMIN_TOKEN
+npx wrangler secret put JWT_SECRET
 npx wrangler deploy
 ```
 

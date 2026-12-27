@@ -811,6 +811,192 @@ async function handleStoreDownload(env, slug) {
   });
 }
 
+async function handleDirectorySearch(env, url) {
+  const q = cleanDisplayName(url.searchParams.get('q') || '');
+  const city = cleanDisplayName(url.searchParams.get('city') || '');
+  const category = String(url.searchParams.get('category') || '').toLowerCase().trim();
+  const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get('limit') || '20', 10)));
+
+  const conditions = ['unlisted = 0'];
+  const params = [];
+  if (q) {
+    conditions.push('(name_ar LIKE ? OR name_en LIKE ? OR phone LIKE ? OR address LIKE ?)');
+    const like = `%${q}%`;
+    params.push(like, like, like, like);
+  }
+  if (city) {
+    conditions.push('city LIKE ?');
+    params.push(`%${city}%`);
+  }
+  if (category && category !== 'all') {
+    conditions.push('category = ?');
+    params.push(category);
+  }
+
+  const sql = `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, verified, trust_score, spam_score
+               FROM phone_records
+               WHERE ${conditions.join(' AND ')}
+               ORDER BY verified DESC, trust_score DESC, spam_score ASC
+               LIMIT ?`;
+  params.push(limit);
+
+  const res = await env.DB.prepare(sql).bind(...params).all();
+  return jsonResponse({ count: (res.results || []).length, results: res.results || [] });
+}
+
+async function handleSubmitBusiness(request, env) {
+  const body = await request.json();
+  const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
+  const nameAr = cleanDisplayName(body.name_ar || body.name || '');
+  if (!norm || isJunkOrProfane(nameAr)) {
+    return jsonResponse({ error: 'مطلوب رقم هاتف صالح واسم نشاط تجاري واضح' }, 400);
+  }
+  const id = randomId('biz');
+  await env.DB.prepare(
+    `INSERT INTO moderation_submissions
+     (id, submission_type, phone, name_ar, name_en, category, city, address, website, notes, submitted_by, source_channel, status, created_at)
+     VALUES (?, 'business', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+  )
+    .bind(
+      id,
+      norm.phone,
+      nameAr,
+      cleanDisplayName(body.name_en || nameAr),
+      String(body.category || 'business').toLowerCase(),
+      cleanDisplayName(body.city || 'مصر'),
+      cleanDisplayName(body.address || ''),
+      String(body.website || '').slice(0, 160),
+      cleanDisplayName(body.notes || ''),
+      String(body.submitted_by || 'app_user'),
+      String(body.source_channel || 'android'),
+      nowSec()
+    )
+    .run();
+
+  return jsonResponse({ ok: true, submission_id: id, status: 'pending' });
+}
+
+async function handleAdminListSubmissions(request, env, url) {
+  if (!isAdminAuthorized(request, env)) return jsonResponse({ error: 'غير مصرح' }, 401);
+  const status = String(url.searchParams.get('status') || 'pending');
+  const sql = status === 'all'
+    ? `SELECT * FROM moderation_submissions ORDER BY created_at DESC LIMIT 100`
+    : `SELECT * FROM moderation_submissions WHERE status = ? ORDER BY created_at DESC LIMIT 100`;
+  const stmt = env.DB.prepare(sql);
+  const res = status === 'all' ? await stmt.all() : await stmt.bind(status).all();
+  return jsonResponse({ submissions: res.results || [] });
+}
+
+async function handleAdminReviewSubmission(request, env) {
+  if (!isAdminAuthorized(request, env)) return jsonResponse({ error: 'غير مصرح' }, 401);
+  const body = await request.json();
+  const id = String(body.submission_id || '');
+  const decision = String(body.decision || '').toLowerCase(); // 'approved' | 'rejected'
+  if (!id || !['approved', 'rejected'].includes(decision)) {
+    return jsonResponse({ error: 'مطلوب submission_id وقرار approved أو rejected' }, 400);
+  }
+
+  const sub = await env.DB.prepare(`SELECT * FROM moderation_submissions WHERE id = ?`).bind(id).first();
+  if (!sub) return jsonResponse({ error: 'الطلب غير موجود' }, 404);
+
+  const now = nowSec();
+  await env.DB.prepare(`UPDATE moderation_submissions SET status = ?, reviewed_at = ? WHERE id = ?`)
+    .bind(decision, now, id)
+    .run();
+
+  if (decision === 'approved') {
+    const { carrier, city } = inferCarrierAndCity(sub.phone, sub.city || '');
+    const { country } = inferCountry(sub.phone);
+    if (sub.submission_type === 'business') {
+      await env.DB.prepare(
+        `INSERT INTO phone_records
+         (phone, country, name_ar, name_en, category, carrier, city, address, website, verified, trust_score, spam_score, unlisted, dataset_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0.99, 0, 0, 'verified_business', ?)
+         ON CONFLICT(phone) DO UPDATE SET
+           name_ar = excluded.name_ar, name_en = excluded.name_en, category = excluded.category,
+           city = excluded.city, address = excluded.address, website = excluded.website,
+           verified = 1, trust_score = 0.99, spam_score = 0, unlisted = 0, updated_at = excluded.updated_at`
+      )
+        .bind(sub.phone, country, sub.name_ar, sub.name_en || sub.name_ar, sub.category || 'business',
+          carrier, city, sub.address || '', sub.website || '', now)
+        .run();
+    } else if (sub.submission_type === 'removal') {
+      await env.DB.prepare(
+        `INSERT INTO phone_records (phone, country, unlisted, dataset_id, updated_at)
+         VALUES (?, ?, 1, 'admin_removal', ?)
+         ON CONFLICT(phone) DO UPDATE SET unlisted = 1, updated_at = excluded.updated_at`
+      ).bind(sub.phone, country, now).run();
+    } else if (sub.submission_type === 'scam_review') {
+      await env.DB.prepare(
+        `UPDATE phone_records SET category = 'scam', spam_score = 95, updated_at = ? WHERE phone = ?`
+      ).bind(now, sub.phone).run();
+    }
+    if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${sub.phone}`);
+  }
+
+  return jsonResponse({ ok: true, submission_id: id, decision });
+}
+
+async function handleAdminAnalytics(request, env) {
+  if (!isAdminAuthorized(request, env)) return jsonResponse({ error: 'غير مصرح' }, 401);
+
+  const totals = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM phone_records WHERE unlisted = 0) AS total_callers,
+       (SELECT COUNT(*) FROM phone_records WHERE verified = 1) AS verified_callers,
+       (SELECT COUNT(*) FROM phone_records WHERE spam_score >= 70) AS flagged_scams,
+       (SELECT COUNT(*) FROM contact_tags) AS total_tags,
+       (SELECT COUNT(*) FROM family_links WHERE status = 'active') AS active_family_links,
+       (SELECT COUNT(*) FROM family_alerts) AS total_family_alerts,
+       (SELECT COUNT(*) FROM moderation_submissions WHERE status = 'pending') AS pending_submissions,
+       (SELECT COUNT(*) FROM lookup_events) AS total_lookups`
+  ).first();
+
+  const topLookups = await env.DB.prepare(
+    `SELECT target_phone AS phone, COUNT(*) AS searches
+     FROM lookup_events
+     GROUP BY target_phone
+     ORDER BY searches DESC LIMIT 10`
+  ).all();
+
+  const topReported = await env.DB.prepare(
+    `SELECT phone, name_ar, spam_score, report_count, city
+     FROM phone_records
+     WHERE spam_score >= 50 OR report_count > 0
+     ORDER BY report_count DESC, spam_score DESC LIMIT 10`
+  ).all();
+
+  return jsonResponse({
+    summary: totals || {},
+    top_searched_numbers: topLookups.results || [],
+    top_reported_scams: topReported.results || [],
+  });
+}
+
+async function handleFamilyRegisterToken(request, env) {
+  const body = await request.json();
+  const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
+  const fcmToken = String(body.fcm_token || '').trim();
+  const deviceId = String(body.device_id || 'android_primary').trim();
+  if (!norm || fcmToken.length < 8) {
+    return jsonResponse({ error: 'مطلوب رقم هاتف صالح وتوكن إشعارات (fcm_token)' }, 400);
+  }
+  const now = nowSec();
+  await env.DB.prepare(
+    `INSERT INTO device_push_tokens (phone, device_id, fcm_token, platform, updated_at)
+     VALUES (?, ?, ?, 'android', ?)
+     ON CONFLICT(phone, device_id) DO UPDATE SET fcm_token = excluded.fcm_token, updated_at = excluded.updated_at`
+  ).bind(norm.phone, deviceId, fcmToken, now).run();
+
+  // Keep both guardian and protected FCM tokens synchronized on all active/pending family links!
+  await env.DB.prepare(`UPDATE family_links SET fcm_token_guardian = ? WHERE guardian_phone = ?`)
+    .bind(fcmToken, norm.phone).run();
+  await env.DB.prepare(`UPDATE family_links SET fcm_token_protected = ? WHERE protected_phone = ?`)
+    .bind(fcmToken, norm.phone).run();
+
+  return jsonResponse({ ok: true, phone: norm.phone, registered: true });
+}
+
 async function handleDeviceAuthRegister(request, env) {
   const body = await request.json();
   const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
@@ -854,7 +1040,7 @@ export default {
       }
 
       if (path === '/api/v1/health' && method === 'GET') {
-        return jsonResponse({ status: 'ok', service: 'kashif-shield-api', version: '2.0.0', region: 'edge-mena', time: nowSec() });
+        return jsonResponse({ status: 'ok', service: 'kashif-shield-api', version: '2.6.0', region: 'edge-mena', time: nowSec() });
       }
       if (path === '/api/v1/auth/register' && method === 'POST') return await handleDeviceAuthRegister(request, env);
       if (path === '/api/v1/telegram/webhook' && method === 'POST') {
@@ -868,21 +1054,27 @@ export default {
       }
 
       if (path === '/api/v1/lookup' && method === 'GET') return await handleLookup(request, env, url);
+      if (path === '/api/v1/search' && method === 'GET') return await handleDirectorySearch(env, url);
       if (path === '/api/v1/my-tags' && method === 'GET') return await handleMyTags(env, url);
       if (path === '/api/v1/tags/report' && method === 'POST') return await handleReportOrTag(request, env);
       if (path === '/api/v1/community/sync' && method === 'POST') return await handleCommunitySync(request, env);
       if (path === '/api/v1/profile/update' && method === 'POST') return await handleProfileUpdate(request, env);
       if (path === '/api/v1/privacy/unlist' && method === 'POST') return await handleUnlist(request, env);
+      if (path === '/api/v1/submissions/business' && method === 'POST') return await handleSubmitBusiness(request, env);
 
-      // Admin External Dataset Ingestion & Offline Sync
+      // Admin External Dataset Ingestion, Moderation Queue & Live Usage Analytics
       if (path === '/api/v1/admin/datasets/upload' && method === 'POST') return await handleAdminDatasetUpload(request, env);
       if (path === '/api/v1/admin/datasets' && method === 'GET') return await handleAdminListDatasets(request, env);
       if (path.startsWith('/api/v1/admin/datasets/') && method === 'DELETE') {
         return await handleAdminDeleteDataset(request, env, path.split('/').pop());
       }
+      if (path === '/api/v1/admin/submissions' && method === 'GET') return await handleAdminListSubmissions(request, env, url);
+      if (path === '/api/v1/admin/submissions/review' && method === 'POST') return await handleAdminReviewSubmission(request, env);
+      if (path === '/api/v1/admin/analytics' && method === 'GET') return await handleAdminAnalytics(request, env);
       if (path === '/api/v1/sync/delta' && method === 'GET') return await handleSyncDelta(env);
 
-      // Family AI Shield + Remote Hangup
+      // Family AI Shield + Push Token Registration + Remote Hangup
+      if (path === '/api/v1/family/register-token' && method === 'POST') return await handleFamilyRegisterToken(request, env);
       if (path === '/api/v1/family/pair/init' && method === 'POST') return await handleFamilyPairInit(request, env);
       if (path === '/api/v1/family/pair/confirm' && method === 'POST') return await handleFamilyPairConfirm(request, env);
       if (path === '/api/v1/family/members' && method === 'GET') return await handleFamilyMembers(env, url);

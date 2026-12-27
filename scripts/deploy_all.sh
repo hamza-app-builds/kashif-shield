@@ -19,8 +19,9 @@ npx wrangler r2 bucket create kashif-shield-assets || true
 
 read -rp "Press ENTER after pasting D1 database_id & KV id into backend/wrangler.toml (or Ctrl+C to abort): "
 
-echo "[3/6] Applying D1 SQL schema migration..."
+echo "[3/6] Applying D1 SQL schema migrations..."
 npx wrangler d1 execute kashif-shield-db --remote --file=./migrations/0001_schema.sql
+npx wrangler d1 execute kashif-shield-db --remote --file=./migrations/0002_moderation_and_push.sql
 
 echo "[4/6] Setting Worker secrets (ADMIN_TOKEN & JWT_SECRET)..."
 echo "Enter a strong ADMIN_TOKEN for your External DB Uploader Portal:"

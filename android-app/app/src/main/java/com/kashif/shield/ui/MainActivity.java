@@ -86,12 +86,16 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         db = KashifDbHelper.getInstance(this);
         prefs = new SettingsStore(this);
+        UiFactory.applyAppearanceFromPrefs(this);
 
         db.purgeExpiredNotes(prefs.getNotesRetentionDays());
         seedInitialDemoNoteIfEmpty();
 
         buildRootLayout();
         renderTab(0);
+        if (!prefs.isPrivacyAccepted()) {
+            KashifDialogs.showPrivacyPolicyDialog(this, false);
+        }
     }
 
     private void seedInitialDemoNoteIfEmpty() {
@@ -122,11 +126,11 @@ public class MainActivity extends Activity {
         LinearLayout brandBox = new LinearLayout(this);
         brandBox.setOrientation(LinearLayout.VERTICAL);
         brandBox.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        brandBox.addView(UiFactory.title(this, "🛡️ كاشف شيلد v2.5.0"));
-        brandBox.addView(UiFactory.subtitle(this, "AI صوتي محلي • شاشة اتصال بديلة • تشفير AES-256 (" + db.getTotalCachedCallersCount() + " رقم)"));
+        brandBox.addView(UiFactory.title(this, "🛡️ كاشف شيلد v2.6.0"));
+        brandBox.addView(UiFactory.subtitle(this, "درع عائلي • نوتس AI • أوفلاين (" + db.getTotalCachedCallersCount() + " رقم)"));
         header.addView(brandBox);
 
-        Button dialerPreviewBtn = UiFactory.button(this, "📱 شاشة الاتصال", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_EMERALD);
+        Button dialerPreviewBtn = UiFactory.button(this, "📱 اتصال", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_EMERALD);
         dialerPreviewBtn.setOnClickListener(v -> {
             Intent i = new Intent(this, InCallActivity.class);
             i.putExtra("phone", "+201099887766");
@@ -134,8 +138,8 @@ public class MainActivity extends Activity {
         });
         header.addView(dialerPreviewBtn);
 
-        Button permBtn = UiFactory.button(this, "⚙️", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_BLUE);
-        permBtn.setOnClickListener(v -> requestShieldPermissions());
+        Button permBtn = UiFactory.button(this, "⚙️ صلاحيات", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_BLUE);
+        permBtn.setOnClickListener(v -> KashifDialogs.showGuidedPermissionsWizard(this));
         header.addView(permBtn);
         root.addView(header);
 
@@ -228,6 +232,42 @@ public class MainActivity extends Activity {
         searchBtn.setLayoutParams(blp);
         searchBtn.setOnClickListener(v -> performCallerLookup(phoneEt.getText().toString().trim(), resultTv));
         searchCard.addView(searchBtn);
+
+        // v2.6.0 Quick Community & Growth Action Bar (Name Search, Report Scam, Add Business, Share!)
+        LinearLayout quickBar1 = new LinearLayout(this);
+        quickBar1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams qblp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        qblp.topMargin = UiFactory.dp(this, 8);
+        quickBar1.setLayoutParams(qblp);
+
+        Button nameSearchBtn = UiFactory.button(this, "🔎 بالاسم/المدينة", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_BLUE);
+        nameSearchBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        nameSearchBtn.setOnClickListener(v -> KashifDialogs.showDirectorySearchDialog(this));
+
+        Button reportBtn = UiFactory.button(this, "🚨 بلاغ نصب", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_DANGER);
+        LinearLayout.LayoutParams repLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        repLp.rightMargin = UiFactory.dp(this, 6);
+        reportBtn.setLayoutParams(repLp);
+        reportBtn.setOnClickListener(v -> KashifDialogs.showReportScamDialog(this));
+        quickBar1.addView(nameSearchBtn);
+        quickBar1.addView(reportBtn);
+        searchCard.addView(quickBar1);
+
+        LinearLayout quickBar2 = new LinearLayout(this);
+        quickBar2.setOrientation(LinearLayout.HORIZONTAL);
+        quickBar2.setLayoutParams(qblp);
+
+        Button addBizBtn = UiFactory.button(this, "🏢 أضف نشاطي", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_EMERALD);
+        addBizBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        addBizBtn.setOnClickListener(v -> KashifDialogs.showAddBusinessDialog(this));
+
+        Button shareAppBtn = UiFactory.button(this, "📤 شارك التطبيق", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_GOLD);
+        shareAppBtn.setLayoutParams(repLp);
+        shareAppBtn.setOnClickListener(v -> KashifDialogs.shareAppAndBot(this));
+        quickBar2.addView(addBizBtn);
+        quickBar2.addView(shareAppBtn);
+        searchCard.addView(quickBar2);
+
         searchCard.addView(resultTv);
         contentContainer.addView(searchCard);
 
@@ -576,10 +616,14 @@ public class MainActivity extends Activity {
             });
         });
 
-        Button unlistBtn = UiFactory.button(this, "🔒 إخفاء رقمي من البحث (الخصوصية)", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_GOLD);
-        unlistBtn.setOnClickListener(v -> Toast.makeText(this, "تم تفعيل طلب إخفاء الرقم بنجاح", Toast.LENGTH_SHORT).show());
+        Button regNameBtn = UiFactory.button(this, "👤 تسجيل اسمي وبطاقتي التعريفية", UiFactory.COLOR_BLUE, Color.parseColor("#04120C"));
+        regNameBtn.setOnClickListener(v -> KashifDialogs.showRegisterMyNameDialog(this));
+
+        Button unlistBtn = UiFactory.button(this, "🔒 إخفاء / حذف رقمي من البحث (إرسال فعلي للخادم)", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_GOLD);
+        unlistBtn.setOnClickListener(v -> KashifDialogs.showRealUnlistDialog(this));
 
         card.addView(fetchBtn);
+        card.addView(regNameBtn);
         card.addView(unlistBtn);
         card.addView(outTv);
         contentContainer.addView(card);
@@ -641,11 +685,36 @@ public class MainActivity extends Activity {
             });
         });
 
-        Button confirmBtn = UiFactory.button(this, "🛡️ ربط هذا الهاتف كجهاز محمي", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_BLUE);
+        Button confirmBtn = UiFactory.button(this, "🛡️ ربط هذا الهاتف كجهاز محمي وتفعيل الإشعارات", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_BLUE);
         confirmBtn.setOnClickListener(v -> {
+            String code = codeEt.getText().toString().trim().toUpperCase(Locale.US);
             prefs.setProtectedDevice(true);
-            prefs.setGuardianName("حامي العائلة");
-            Toast.makeText(this, "تم تفعيل وضع الجهاز المحمي بنجاح!", Toast.LENGTH_SHORT).show();
+            CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl(), prefs.getDeviceToken());
+            if (!api.isConfigured() || code.isEmpty()) {
+                prefs.setGuardianName("حامي العائلة");
+                Toast.makeText(this, "تم تفعيل وضع الجهاز المحمي محلياً! (أدخل كود الربط ورابط Cloudflare للربط السحابي)", Toast.LENGTH_LONG).show();
+                return;
+            }
+            bg.execute(() -> {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("pairing_code", code);
+                    body.put("protected_phone", prefs.getUserPhone());
+                    body.put("fcm_token", prefs.getFcmToken());
+                    JSONObject res = api.post("/api/v1/family/pair/confirm", body);
+                    if (res.optBoolean("ok")) {
+                        prefs.setGuardianName(res.optString("guardian_name", "حامي العائلة"));
+                        if (!prefs.getFcmToken().isEmpty()) {
+                            api.registerFamilyPushToken(prefs.getUserPhone(), Build.MODEL, prefs.getFcmToken());
+                        }
+                        mainHandler.post(() -> pairStatusTv.setText("✅ تم الربط السحابي بنجاح مع الحامي: " + prefs.getGuardianName()));
+                    } else {
+                        mainHandler.post(() -> pairStatusTv.setText("❌ " + res.optString("error", "تعذر الربط")));
+                    }
+                } catch (Exception e) {
+                    mainHandler.post(() -> pairStatusTv.setText("خطأ في الربط: " + e.getMessage()));
+                }
+            });
         });
 
         Button testOtpTrapBtn = UiFactory.button(this, "🚨 تجربة فخ الـ OTP وإنذار درع العائلة الآن", UiFactory.COLOR_DANGER, Color.WHITE);
@@ -845,6 +914,35 @@ public class MainActivity extends Activity {
         bioSw.setChecked(prefs.isBiometricLockEnabled());
         bioSw.setOnCheckedChangeListener((b, v) -> prefs.setBiometricLockEnabled(v));
         recCard.addView(bioSw);
+
+        Switch seniorFontSw = new Switch(this);
+        seniorFontSw.setText("👴 وضع كبار السن (تكبير الخطوط والأزرار لوضوح فائق)");
+        seniorFontSw.setTextColor(UiFactory.COLOR_TEXT);
+        seniorFontSw.setChecked(prefs.isSeniorLargeFont());
+        seniorFontSw.setOnCheckedChangeListener((b, v) -> {
+            prefs.setSeniorLargeFont(v);
+            UiFactory.applyAppearanceFromPrefs(this);
+            buildRootLayout();
+            renderTabInternal(4);
+        });
+        recCard.addView(seniorFontSw);
+
+        Switch lightSw = new Switch(this);
+        lightSw.setText("☀️ الوضع النهاري المريح (بديل الوضع الليلي)");
+        lightSw.setTextColor(UiFactory.COLOR_TEXT);
+        lightSw.setChecked(prefs.isLightTheme());
+        lightSw.setOnCheckedChangeListener((b, v) -> {
+            prefs.setLightTheme(v);
+            UiFactory.applyAppearanceFromPrefs(this);
+            buildRootLayout();
+            renderTabInternal(4);
+        });
+        recCard.addView(lightSw);
+
+        Button policyBtn = UiFactory.button(this, "📜 سياسة الخصوصية وشروط الاستخدام", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_BLUE);
+        policyBtn.setOnClickListener(v -> KashifDialogs.showPrivacyPolicyDialog(this, false));
+        recCard.addView(policyBtn);
+
         contentContainer.addView(recCard);
 
         // 2. Hardware-Aware Local AI Model Pack Manager + Native JNI Whisper/Llama Status
