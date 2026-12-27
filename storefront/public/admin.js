@@ -150,7 +150,7 @@
     try{
       if(!state.records.length)state.records=parseFileText($('ds-text').value,'upload.json');
       if(!state.records.length)throw new Error('لا توجد سجلات قابلة للقراءة.');
-      if(state.records.length>20000)throw new Error('الحد الأقصى 20,000 سجل في الدفعة الواحدة. قسّم الملف إلى دفعات.');
+      if(state.records.length>2000)throw new Error('الحد الأقصى 2,000 سجل في الدفعة الواحدة لتوافق حدود D1 المجانية. قسّم الملف إلى دفعات أصغر.');
       if(!$('ds-name').value.trim()||!$('ds-source').value.trim()||!$('ds-license').value.trim())throw new Error('اسم القاعدة والمصدر والترخيص حقول إلزامية.');
       if(!$('legal-confirm').checked)throw new Error('يجب تأكيد امتلاك حق استخدام البيانات.');
       msg('dataset-message','جارٍ فحص الملف على الخادم دون حفظ أو نشر…');
