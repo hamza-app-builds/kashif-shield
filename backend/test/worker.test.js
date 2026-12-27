@@ -76,7 +76,9 @@ function createEnv() {
     DB: createMockD1(),
     LOOKUP_CACHE: createMockKV(),
     ASSETS_BUCKET: createMockR2(),
-    ADMIN_TOKEN: 'secret-admin-key',
+    ADMIN_TOKEN: 'secret-admin-key-2026',
+    JWT_SECRET: 'super-strong-jwt-secret-key-2026',
+    REQUIRE_DEVICE_AUTH: '0',
     DEFAULT_COUNTRY: 'EG',
   };
 }
@@ -110,7 +112,7 @@ test('Full end-to-end Kashif Shield Cloudflare Workers API flow', async (t) => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Admin-Token': 'secret-admin-key',
+        'X-Admin-Token': 'secret-admin-key-2026',
       },
       body: JSON.stringify({
         name: 'Egypt Verified & Test Dataset',
@@ -232,7 +234,7 @@ test('Full end-to-end Kashif Shield Cloudflare Workers API flow', async (t) => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Admin-Token': 'secret-admin-key',
+        'X-Admin-Token': 'secret-admin-key-2026',
       },
       body: JSON.stringify({
         slug: 'kashif-shield',
@@ -306,14 +308,14 @@ test('Full end-to-end Kashif Shield Cloudflare Workers API flow', async (t) => {
     assert.equal(sub.data.status, 'pending');
 
     const pending = await req(env, '/api/v1/admin/submissions?status=pending', {
-      headers: { 'X-Admin-Token': 'secret-admin-key' },
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026' },
     });
     assert.equal(pending.status, 200);
     assert.ok(pending.data.submissions.some((s) => s.id === sub.data.submission_id));
 
     const approve = await req(env, '/api/v1/admin/submissions/review', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key' },
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026' },
       body: JSON.stringify({ submission_id: sub.data.submission_id, decision: 'approved' }),
     });
     assert.equal(approve.status, 200);
@@ -338,7 +340,7 @@ test('Full end-to-end Kashif Shield Cloudflare Workers API flow', async (t) => {
     assert.equal(tok.data.registered, true);
 
     const analytics = await req(env, '/api/v1/admin/analytics', {
-      headers: { 'X-Admin-Token': 'secret-admin-key' },
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026' },
     });
     assert.equal(analytics.status, 200);
     assert.ok(analytics.data.summary.total_callers >= 3);
@@ -369,5 +371,83 @@ test('Full end-to-end Kashif Shield Cloudflare Workers API flow', async (t) => {
     });
     assert.equal(tgUnlist.status, 200);
     assert.ok(tgUnlist.data.preview_reply.includes('تم إخفاء الرقم'));
+  });
+
+  await t.test('11. Security Audit: Fail-Closed 503 on missing secrets + Strict BOLA/IDOR 403 blocking', async () => {
+    // 1) Missing ADMIN_TOKEN / JWT_SECRET must fail-closed with 503 (never fallback to hardcoded dev keys!)
+    const unconfiguredEnv = { ...env, ADMIN_TOKEN: '', JWT_SECRET: '' };
+    const admin503 = await req(unconfiguredEnv, '/api/v1/admin/datasets/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'kashif-dev-admin-token' },
+      body: JSON.stringify({ name: 'hack', records: [] }),
+    });
+    assert.equal(admin503.status, 503);
+
+    const jwt503 = await req(unconfiguredEnv, '/api/v1/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '01011112222', device_id: 'dev1234' }),
+    });
+    assert.equal(jwt503.status, 503);
+
+    // 2) BOLA/IDOR: Attacker with valid token for phone B tries to read phone A's tags or send Family Hangup command!
+    const strictEnv = { ...env, REQUIRE_DEVICE_AUTH: '1' };
+    const attackerReg = await req(strictEnv, '/api/v1/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '01599990000', device_id: 'attacker_phone' }),
+    });
+    assert.equal(attackerReg.status, 200);
+
+    // Attacker tries to view another user's private tags -> MUST return 403 Forbidden!
+    const bolaTags = await req(strictEnv, '/api/v1/my-tags?phone=01099887766', {
+      headers: { Authorization: `Bearer ${attackerReg.data.token}` },
+    });
+    assert.equal(bolaTags.status, 403);
+
+    // Attacker tries to read Guardian's family alerts -> MUST return 403 Forbidden!
+    const bolaAlerts = await req(strictEnv, '/api/v1/family/alerts?guardian=01011112222', {
+      headers: { Authorization: `Bearer ${attackerReg.data.token}` },
+    });
+    assert.equal(bolaAlerts.status, 403);
+
+    // Attacker tries to unlist victim's phone -> MUST return 403 Forbidden!
+    const bolaUnlist = await req(strictEnv, '/api/v1/privacy/unlist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${attackerReg.data.token}` },
+      body: JSON.stringify({ phone: '01099887766' }),
+    });
+    assert.equal(bolaUnlist.status, 403);
+  });
+
+  await t.test('12. Innocent-User Appeal Restoration & Anonymized Arab Scam Map', async () => {
+    const appeal = await req(env, '/api/v1/disputes/appeal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: '01012345678',
+        correct_name: 'محمود علي - رقم شخصي',
+        reason: 'تم الإبلاغ بالخطأ',
+      }),
+    });
+    assert.equal(appeal.status, 200);
+    assert.equal(appeal.data.status, 'pending');
+
+    // Check Arab Scam Map before appeal approval
+    const mapRes = await req(env, '/api/v1/scam-map');
+    assert.equal(mapRes.status, 200);
+    assert.ok(Array.isArray(mapRes.data.hotspots));
+
+    // Admin approves appeal -> spam_score cleared to 0!
+    const approveAppeal = await req(env, '/api/v1/admin/submissions/review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026' },
+      body: JSON.stringify({ submission_id: appeal.data.appeal_id, decision: 'approved' }),
+    });
+    assert.equal(approveAppeal.status, 200);
+
+    const restored = await req(env, '/api/v1/lookup?phone=01012345678');
+    assert.equal(restored.data.spam_score, 0);
+    assert.equal(restored.data.category, 'personal');
   });
 });

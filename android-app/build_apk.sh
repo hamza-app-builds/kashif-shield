@@ -29,8 +29,8 @@ echo "[2/6] Linking resources, AndroidManifest.xml & Day-1 assets/kashif_seed.db
   --java "$GEN_DIR" \
   --min-sdk-version 26 \
   --target-sdk-version 35 \
-  --version-code 5 \
-  --version-name "2.6.0" \
+  --version-code 6 \
+  --version-name "2.7.0" \
   "$RES_ZIP"
 
 echo "[3/6] Compiling Java 11 sources..."
@@ -68,7 +68,7 @@ if [ ! -f "$KEYSTORE" ]; then
     -dname "CN=Kashif Shield, OU=Mobile Security, O=Kashif, L=Cairo, C=EG" >/dev/null 2>&1
 fi
 
-FINAL_APK="$OUT_DIR/apk/kashif-shield-v2.6.0.apk"
+FINAL_APK="$OUT_DIR/apk/kashif-shield-v2.7.0.apk"
 "$BUILD_TOOLS/apksigner" sign \
   --ks "$KEYSTORE" \
   --ks-key-alias kashif_shield \
@@ -88,6 +88,6 @@ echo "=================================================="
 
 # Publish directly into Cloudflare Pages Storefront releases directory!
 mkdir -p "$SCRIPT_DIR/../storefront/public/releases"
-cp "$FINAL_APK" "$SCRIPT_DIR/../storefront/public/releases/kashif-shield-v2.6.0.apk"
+cp "$FINAL_APK" "$SCRIPT_DIR/../storefront/public/releases/kashif-shield-v2.7.0.apk"
 cp "$FINAL_APK" "$SCRIPT_DIR/../storefront/public/releases/kashif-shield-latest.apk"
-echo "✅ Published v2.6.0 APK into storefront/public/releases/"
+echo "✅ Published v2.7.0 APK into storefront/public/releases/"

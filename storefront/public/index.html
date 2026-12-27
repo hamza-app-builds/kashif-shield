@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>كاشف شيلد | المتجر الرسمي ومنصة الذكاء الاصطناعي المحلي</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https:; img-src 'self' data: https:;" />
+  <title>كاشف شيلد v2.7.0 | المتجر الرسمي ومنصة الذكاء الاصطناعي المحلي</title>
   <meta name="description" content="المتجر الرسمي لبرامج ومنتجات كاشف شيلد — كاشف المتصل والذكاء الاصطناعي المحلي ودرع الحماية العائلية مجاناً 100%." />
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./styles.css" />
@@ -34,9 +35,9 @@
       <div class="hero-card">
         <div class="hero-copy">
           <div class="badge-row">
-            <span class="badge emerald">الإصدار المتكامل v2.6.0 للأندرويد</span>
-            <span class="badge gold">شاشة اتصال ذكية • نغمات إنذار • وضع كبار السن • AES-256</span>
-            <span class="badge blue">تحديث تلقائي داخل التطبيق (OTA)</span>
+            <span class="badge emerald">الإصدار المؤمّن v2.7.0 للأندرويد</span>
+            <span class="badge gold">حماية BOLA/HTTPS/SHA-256 • نغمات إنذار • وضع كبار السن</span>
+            <span class="badge blue">تحديث تلقائي آمن (SHA-256 Verified OTA)</span>
           </div>
           <h2>تطبيق واحد يغنيك عن تروكولر وجيت كونتاكت ومسجل المكالمات ومنظم الرسائل</h2>
           <p>
@@ -46,8 +47,8 @@
             شاشات تسجيل اسمي وإضافة نشاطي وبلاغ نصب وإخفاء رقمي، معالج صلاحيات عربي تدريجي، و<strong>درع العائلة</strong>!
           </p>
           <div class="cta-row">
-            <a id="primary-download-btn" class="btn primary" href="./releases/kashif-shield-v2.6.0.apk" download>
-              ⬇️ تحميل كاشف شيلد v2.6.0 (APK مباشر)
+            <a id="primary-download-btn" class="btn primary" href="./releases/kashif-shield-v2.7.0.apk" download>
+              ⬇️ تحميل كاشف شيلد v2.7.0 (APK مباشر)
             </a>
             <button class="btn secondary" id="btn-show-install-guide">
               📖 طريقة التثبيت الآمن خارج جوجل بلاي
@@ -160,7 +161,7 @@
           </label>
           <label>
             مفتاح الإدارة (Admin Token):
-            <input id="admin-token" type="password" value="kashif-dev-admin-token" />
+            <input id="admin-token" type="password" placeholder="أدخل ADMIN_TOKEN المضبوط في Cloudflare" />
           </label>
           <label>
             اختر ملف قاعدة بيانات (CSV / JSON / TSV):

@@ -25,10 +25,11 @@ bucket_name = "kashif-shield-assets"
 APP_ENV = "production"
 DEFAULT_COUNTRY = "EG"
 RATE_LIMIT_PER_MIN = "120"
-REQUIRE_DEVICE_AUTH = "0"
+REQUIRE_DEVICE_AUTH = "1"
 STOREFRONT_URL = "https://kashif-shield-store.pages.dev"
-# Set secrets via:
-#   npx wrangler secret put ADMIN_TOKEN
-#   npx wrangler secret put JWT_SECRET
+# Required Secrets (API fails closed until set):
+#   npx wrangler secret put ADMIN_TOKEN    (>= 12 chars)
+#   npx wrangler secret put JWT_SECRET     (>= 16 chars)
+# Optional Secrets:
 #   npx wrangler secret put FCM_SERVER_KEY
 #   npx wrangler secret put TELEGRAM_BOT_TOKEN

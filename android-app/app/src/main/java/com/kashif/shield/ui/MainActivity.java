@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
         LinearLayout brandBox = new LinearLayout(this);
         brandBox.setOrientation(LinearLayout.VERTICAL);
         brandBox.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        brandBox.addView(UiFactory.title(this, "🛡️ كاشف شيلد v2.6.0"));
+        brandBox.addView(UiFactory.title(this, "🛡️ كاشف شيلد v2.7.0"));
         brandBox.addView(UiFactory.subtitle(this, "درع عائلي • نوتس AI • أوفلاين (" + db.getTotalCachedCallersCount() + " رقم)"));
         header.addView(brandBox);
 
@@ -1070,10 +1070,29 @@ public class MainActivity extends Activity {
         EditText apiEt = UiFactory.input(this, "رابط Cloudflare Worker مثل: https://kashif-shield-api.xxx.workers.dev", prefs.getApiBaseUrl());
         cfCard.addView(apiEt);
 
-        Button saveApiBtn = UiFactory.button(this, "💾 حفظ رابط Cloudflare", UiFactory.COLOR_EMERALD, Color.parseColor("#04120C"));
+        Button saveApiBtn = UiFactory.button(this, "💾 حفظ رابط Cloudflare وتوثيق الجهاز", UiFactory.COLOR_EMERALD, Color.parseColor("#04120C"));
         saveApiBtn.setOnClickListener(v -> {
-            prefs.setApiBaseUrl(apiEt.getText().toString());
-            Toast.makeText(this, "تم حفظ رابط Cloudflare بنجاح!", Toast.LENGTH_SHORT).show();
+            String urlVal = apiEt.getText().toString().trim();
+            prefs.setApiBaseUrl(urlVal);
+            CloudflareApiClient api = new CloudflareApiClient(urlVal, prefs.getDeviceToken());
+            if (!api.isConfigured()) {
+                Toast.makeText(this, "يجب أن يبدأ رابط Cloudflare بـ https://", Toast.LENGTH_LONG).show();
+                return;
+            }
+            bg.execute(() -> {
+                try {
+                    String devId = Build.MANUFACTURER + "_" + Build.MODEL + "_" + Math.abs(prefs.getUserPhone().hashCode());
+                    JSONObject res = api.registerDeviceAuth(prefs.getUserPhone(), devId);
+                    if (res.optBoolean("ok") && !res.optString("token").isEmpty()) {
+                        prefs.setDeviceToken(res.optString("token"));
+                        mainHandler.post(() -> Toast.makeText(this, "✅ تم حفظ الرابط وتوثيق الجهاز بتوكن HMAC بنجاح!", Toast.LENGTH_LONG).show());
+                    } else {
+                        mainHandler.post(() -> Toast.makeText(this, "تم حفظ الرابط (ملاحظة التوثيق: " + res.optString("error") + ")", Toast.LENGTH_LONG).show());
+                    }
+                } catch (Exception e) {
+                    mainHandler.post(() -> Toast.makeText(this, "تم حفظ الرابط (تعذر التوثيق الآن: " + e.getMessage() + ")", Toast.LENGTH_LONG).show());
+                }
+            });
         });
         cfCard.addView(saveApiBtn);
 

@@ -42,7 +42,7 @@ export async function handleTelegramWebhook(request, env) {
 
   let replyText = '';
   const inlineButtons = [
-    [{ text: '⬇️ تحميل كاشف شيلد v2.6.0 مجاناً (APK)', url: storeUrl }],
+    [{ text: '⬇️ تحميل كاشف شيلد v2.7.0 مجاناً (APK)', url: storeUrl }],
     [{ text: '📤 شارك البوت والتطبيق مع أصحابك', url: `https://t.me/share/url?url=${encodeURIComponent(storeUrl)}&text=${botShareText}` }],
   ];
 
@@ -50,7 +50,7 @@ export async function handleTelegramWebhook(request, env) {
 
   if (text === '/start' || text === '/help') {
     replyText = [
-      '🛡️ *أهلاً بك في بوت كاشف شيلد v2.6.0 — Kashif Shield*',
+      '🛡️ *أهلاً بك في بوت كاشف شيلد v2.7.0 — Kashif Shield*',
       '',
       '*الأوامر المتاحة الآن مجاناً:*',
       '1️⃣ أرسل أي *رقم هاتف* مباشرة (مثل `19623` أو `010xxxxxxxx`) لكشف الهوية والتسميات وتحذير النصب.',

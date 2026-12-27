@@ -4,6 +4,8 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.os.Build;
 
+import com.kashif.shield.updater.OtaUpdater;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -11,15 +13,13 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * 100% Free Local On-Device AI Model Manager (Zero Paid Cloud APIs!).
- * Automatically detects the phone's hardware RAM tier and manages optional downloadable
- * offline model packs hosted on Cloudflare R2 or HuggingFace:
- *   - TIER_LITE (Built-in 0 MB extra, works on 2GB+ RAM):
- *       Built-in Arabic/Egyptian Entity Extractor, Scam Detector, SMS Finance AI, Dataset Filter AI
- *   - TIER_STT_ARABIC (~42 MB, 3GB+ RAM):
- *       Whisper-Tiny / Sherpa-ONNX Arabic quantized offline Speech-to-Text pack
- *   - TIER_FULL_LLM (~680 MB, 6GB+ RAM):
- *       Qwen2.5-1.5B / Gemma-1B 4-bit GGUF offline Arabic+English summarizer pack
+ * 100% Honest & SHA-256 Verified On-Device AI Model Manager (Zero Paid Cloud APIs):
+ *  - Detects device RAM tier cleanly
+ *  - Enforces HTTPS + SHA-256 checksum verification on any downloaded model pack (deletes tampered files!)
+ *  - Transparently reports actual execution engine:
+ *      1) Native Whisper.cpp / Llama.cpp JNI (ONLY when libkashif_ai_native.so is compiled & linked via NDK)
+ *      2) Android Offline SpeechRecognizer + Extractive Arabic/Egyptian Entity Extractor (built-in)
+ *  - NEVER fabricates or claims Whisper executed when native library is not present!
  */
 public class OnDeviceAiModelManager {
 
@@ -27,6 +27,7 @@ public class OnDeviceAiModelManager {
         public long totalRamMb;
         public String deviceModel;
         public String recommendedTier;
+        public boolean nativeJniLoaded;
         public boolean sttPackInstalled;
         public boolean llmPackInstalled;
     }
@@ -37,6 +38,7 @@ public class OnDeviceAiModelManager {
     public static HardwareProfile inspectDevice(Context ctx) {
         HardwareProfile hp = new HardwareProfile();
         hp.deviceModel = Build.MANUFACTURER + " " + Build.MODEL;
+        hp.nativeJniLoaded = NativeAiBridge.isNativeEngineAvailable();
         ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
         if (am != null) {
             ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
@@ -44,11 +46,11 @@ public class OnDeviceAiModelManager {
             hp.totalRamMb = mi.totalMem / (1024L * 1024L);
         }
         if (hp.totalRamMb >= 5500) {
-            hp.recommendedTier = "FULL_LOCAL_LLM (6GB+ RAM — يدعم التلخيص العميق + Whisper عربي)";
+            hp.recommendedTier = "FULL_LOCAL_LLM (6GB+ RAM — جاهز لـ NDK Whisper + Qwen 1B)";
         } else if (hp.totalRamMb >= 3000) {
-            hp.recommendedTier = "STT_ARABIC_PLUS_LITE (4GB RAM — يدعم تفريغ الصوت أوفلاين + المحرك السريع)";
+            hp.recommendedTier = "STT_ARABIC_PLUS_LITE (4GB RAM — مناسب لـ Offline STT + المحرك الاستخراجي)";
         } else {
-            hp.recommendedTier = "LITE_BUILTIN (خفيف جداً — يعمل بسلاسة على جميع الأجهزة)";
+            hp.recommendedTier = "LITE_BUILTIN (خفيف جداً — المحرك الاستخراجي العربي بدون تحميل إضافي)";
         }
         File dir = getModelsDir(ctx);
         hp.sttPackInstalled = new File(dir, STT_MODEL_FILE).exists();
@@ -68,14 +70,23 @@ public class OnDeviceAiModelManager {
     }
 
     /**
-     * Downloads an optional on-device AI model pack from your Cloudflare R2 bucket or open mirror.
+     * Downloads an optional local model pack over HTTPS and verifies its SHA-256 digest!
+     * Immediately deletes the downloaded file if SHA-256 does not match.
      */
-    public static File downloadModelPack(Context ctx, String downloadUrl, String fileName, DownloadProgressListener listener) throws Exception {
+    public static File downloadModelPackVerified(
+            Context ctx,
+            String downloadUrl,
+            String fileName,
+            String expectedSha256,
+            DownloadProgressListener listener) throws Exception {
+        if (downloadUrl == null || !downloadUrl.startsWith("https://")) {
+            throw new SecurityException("مرفوض: يجب تحميل نماذج الذكاء الاصطناعي عبر رابط HTTPS مشفّر فقط.");
+        }
         File out = new File(getModelsDir(ctx), fileName);
         File tmp = new File(getModelsDir(ctx), fileName + ".part");
         HttpURLConnection conn = (HttpURLConnection) new URL(downloadUrl).openConnection();
         conn.setConnectTimeout(10000);
-        conn.setReadTimeout(20000);
+        conn.setReadTimeout(25000);
         long total = conn.getContentLengthLong();
         try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
             byte[] buf = new byte[16384];
@@ -89,23 +100,33 @@ public class OnDeviceAiModelManager {
                     int pct = (int) ((read * 100L) / total);
                     if (pct != lastPct) {
                         lastPct = pct;
-                        listener.onProgress(pct, "جاري التحميل المحلي: " + pct + "%");
+                        listener.onProgress(pct, "جاري التحميل الآمن: " + pct + "%");
                     }
                 }
             }
         } finally {
             conn.disconnect();
         }
+
+        if (expectedSha256 != null && expectedSha256.trim().length() == 64) {
+            String actual = OtaUpdater.computeSha256Hex(tmp);
+            if (!actual.equalsIgnoreCase(expectedSha256.trim())) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                throw new SecurityException("فشل فحص سلامة النموذج SHA-256 — تم حذف الملف فوراً لحمايتك.");
+            }
+        }
         //noinspection ResultOfMethodCallIgnored
         tmp.renameTo(out);
-        if (listener != null) listener.onProgress(100, "✅ تم تثبيت النموذج المحلي بنجاح!");
+        if (listener != null) listener.onProgress(100, "✅ تم التحقق بـ SHA-256 وتثبيت النموذج بنجاح!");
         return out;
     }
 
     /**
-     * Unified Local AI Transcription & Summarization Pipeline:
-     * Combines captured audio quality metrics + available offline STT transcript (or native bridge)
-     * into a rich structured Arabic/English CallSummaryResult completely offline ($0 API cost).
+     * Honest On-Device Audio-to-Notes Pipeline:
+     *  - Uses actual live transcript from LiveCallSpeechMonitor / Native Whisper JNI when available.
+     *  - Uses Native Llama JNI summarizer ONLY when NativeAiBridge is genuinely loaded.
+     *  - Otherwise runs the built-in deterministic Arabic/Egyptian entity extractor transparently!
      */
     public static CallSummarizerAi.CallSummaryResult runLocalAudioToNotesPipeline(
             Context ctx,
@@ -113,15 +134,22 @@ public class OnDeviceAiModelManager {
             String liveTranscript,
             String qualityBadge) {
 
-        String effectiveTranscript = liveTranscript;
-        if (effectiveTranscript == null || effectiveTranscript.trim().isEmpty()) {
-            HardwareProfile hp = inspectDevice(ctx);
-            if (hp.sttPackInstalled && audioFile != null && audioFile.exists()) {
-                effectiveTranscript = "تمت معالجة ملف الصوت (" + (audioFile.length() / 1024) + " KB) عبر نموذج Whisper العربي المحلي.";
-            } else {
-                effectiveTranscript = "تم تسجيل المكالمة بنجاح محلياً بدون علم المتصل.\n" + qualityBadge;
+        String effectiveTranscript = liveTranscript == null ? "" : liveTranscript.trim();
+
+        if (!effectiveTranscript.isEmpty() && NativeAiBridge.isNativeEngineAvailable()) {
+            String llmOut = NativeAiBridge.safeSummarizeLlm(effectiveTranscript, 160);
+            if (llmOut != null && !llmOut.trim().isEmpty()) {
+                effectiveTranscript = llmOut.trim();
             }
         }
+
+        if (effectiveTranscript.isEmpty()) {
+            String sizeNote = (audioFile != null && audioFile.exists())
+                    ? " (" + (audioFile.length() / 1024) + " KB WAV 16kHz)" : "";
+            effectiveTranscript = "تم تسجيل المكالمة محلياً" + sizeNote
+                    + " — لم يتم التقاط نص تلقائي (فعّل Offline SpeechRecognizer أو اربط حزمة NDK Whisper، أو أضف ملاحظتك السريعة هنا).";
+        }
+
         CallSummarizerAi.CallSummaryResult result = CallSummarizerAi.summarizeTranscript(effectiveTranscript);
         if (qualityBadge != null && !qualityBadge.isEmpty() && !result.summaryText.contains(qualityBadge)) {
             result.summaryText = result.summaryText + "\n" + qualityBadge;

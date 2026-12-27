@@ -1,25 +1,42 @@
 /**
- * Kashif Shield Storefront & Autonomous Browser-Side AI Database Filter Studio.
- * Works 100% standalone on Cloudflare Pages AND connects live to Cloudflare Workers API.
+ * Kashif Shield v2.7.0 — Hardened Storefront, XSS-Safe Admin Portal & AI Filter Studio.
+ * Every external string is strictly HTML-escaped (escapeHtml) and URLs validated (safeUrl).
  */
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeUrl(url) {
+  const s = String(url ?? '').trim();
+  if (s.startsWith('./') || s.startsWith('/') || s.startsWith('https://') || s.startsWith('#')) {
+    return escapeHtml(s);
+  }
+  return '#';
+}
 
 const BUILTIN_APPS = [
   {
     slug: 'kashif-shield',
     name_ar: 'كاشف شيلد — Kashif Shield',
     tagline_ar: 'كاشف المتصل والذكاء الاصطناعي المحلي ودرع الحماية العائلية',
-    description_ar: 'الإصدار v2.6.0 الكامل: شاشة اتصال بديلة، بحث بالرقم/الاسم/المدينة، شاشات تسجيل اسمي وإضافة نشاطي وبلاغ نصب وإخفاء رقمي، معالج صلاحيات عربي، سياسة خصوصية، وضع كبار السن، نغمات إنذار مخصصة، وتشفر AES-256.',
-    latest_version: '2.6.0',
+    description_ar: 'الإصدار المؤمّن v2.7.0: حماية HTTPS/SHA-256، تحقق ملكية BOLA لدرع العائلة، شاشة اتصال بديلة، بحث بالرقم/الاسم/المدينة، شاشات تسجيل اسمي وبلاغ نصب وأضف نشاطي وإخفاء رقمي، نغمات إنذار مخصصة، وضع كبار السن، وخزنة AES-256.',
+    latest_version: '2.7.0',
     category: 'الحماية والاتصالات',
-    apk_download_url: './releases/kashif-shield-v2.6.0.apk',
+    apk_download_url: './releases/kashif-shield-v2.7.0.apk',
     downloads_count: 1,
   },
   {
     slug: 'kashif-ai-packs',
-    name_ar: 'حزم الذكاء الاصطناعي المحلي الأوفلاين',
-    tagline_ar: 'حزم نماذج لغوية وصوتية عربية مضغوطة للعمل بدون إنترنت',
-    description_ar: 'إضافة اختيارية لهواتف 6GB+ RAM لتشغيل تلخيص المكالمات وتحويل الصوت لنص بالعربية 100% بدون إنترنت ومجاناً.',
-    latest_version: '1.0.0',
+    name_ar: 'حزم الذكاء الاصطناعي المحلي الأوفلاين (NDK Optional)',
+    tagline_ar: 'حزم Whisper.cpp و Llama.cpp للعمل بدون إنترنت بعد التجميع بـ Android NDK',
+    description_ar: 'حزم اختيارية محمية بفحص SHA-256 لتشغيل تفريغ الصوت العربي والتلخيص العميق على الهواتف القوية.',
+    latest_version: '2.7.0',
     category: 'ذكاء اصطناعي محلي',
     apk_download_url: '#ai-packs',
     downloads_count: 0,
@@ -36,11 +53,10 @@ const LOCAL_SEED_DIRECTORY = {
   '+201000000999': { name_ar: 'تحذير: رقم منتحل خدمة عملاء بنك', category: 'scam', city: 'مصر', verified: false, spam_score: 96 },
 };
 
-// Lightweight autonomous AI filter running directly in the admin's browser before upload
 const ARABIC_DIACRITICS = /[\u0617-\u061A\u064B-\u0652\u0640]/g;
 const JUNK_PATTERNS = [
   /^[\d\s\p{P}\p{S}_]+$/u,
-  /^(رقم|تليفون|موبايل|مجهول|غير معروف|unknown|no name|test|xxx+)$/i,
+  /^(رقم|تليفون|موبايل|هاتف|مجهول|غير معروف|unknown|no name|test|xxx+)$/i,
   /(شرموط|عرص|متناك|وسخ|زباله|حرامي|كلب|fuck|shit)/i,
 ];
 const BANK_WORDS = ['بنك', 'مصرف', 'انستاباي', 'bank', 'cib', 'nbe', 'qnb', 'hsbc'];
@@ -133,13 +149,13 @@ function renderCatalog(apps) {
   grid.innerHTML = apps.map((app) => `
     <article class="app-card">
       <div class="badge-row">
-        <span class="badge emerald">v${app.latest_version}</span>
-        <span class="badge blue">${app.category || 'تطبيقات'}</span>
+        <span class="badge emerald">v${escapeHtml(app.latest_version)}</span>
+        <span class="badge blue">${escapeHtml(app.category || 'تطبيقات')}</span>
       </div>
-      <h4>${app.name_ar}</h4>
-      <p>${app.description_ar || app.tagline_ar}</p>
+      <h4>${escapeHtml(app.name_ar)}</h4>
+      <p>${escapeHtml(app.description_ar || app.tagline_ar)}</p>
       <div class="cta-row">
-        <a class="btn primary" href="${app.apk_download_url}" download>⬇️ تحميل مباشر</a>
+        <a class="btn primary" href="${safeUrl(app.apk_download_url)}" download>⬇️ تحميل مباشر</a>
       </div>
     </article>
   `).join('');
@@ -147,7 +163,6 @@ function renderCatalog(apps) {
 
 let lastFilteredRecords = [];
 
-// Navigation tabs
 document.querySelectorAll('.nav-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
@@ -161,7 +176,6 @@ document.getElementById('btn-show-install-guide')?.addEventListener('click', () 
   document.getElementById('install-guide-box')?.classList.toggle('hidden');
 });
 
-// Lookup & My Tags
 document.getElementById('btn-do-lookup')?.addEventListener('click', async () => {
   const phone = document.getElementById('lookup-phone-input').value.trim();
   const box = document.getElementById('lookup-result');
@@ -172,25 +186,27 @@ document.getElementById('btn-do-lookup')?.addEventListener('click', async () => 
     try {
       const res = await fetch(`${api}/api/v1/lookup?phone=${encodeURIComponent(phone)}`);
       const data = await res.json();
-      box.innerHTML = `<pre>${JSON.stringify(data, null, 2)}</pre>`;
+      const pre = document.createElement('pre');
+      pre.textContent = JSON.stringify(data, null, 2);
+      box.replaceChildren(pre);
       return;
     } catch (e) {
-      box.innerHTML = `<span class="badge danger">تعذر الاتصال بـ API (${e.message}) — جاري العرض من الذاكرة المحلية</span>`;
+      box.textContent = `تعذر الاتصال بـ API (${e.message}) — جاري العرض من الذاكرة المحلية`;
     }
   }
   const n = normPhone(phone, 'EG') || phone;
   const hit = LOCAL_SEED_DIRECTORY[n];
   if (hit) {
     box.innerHTML = `
-      <strong>${hit.name_ar}</strong>
+      <strong>${escapeHtml(hit.name_ar)}</strong>
       <div class="badge-row" style="margin-top:8px">
-        <span class="badge ${hit.spam_score >= 70 ? 'danger' : 'emerald'}">التصنيف: ${hit.category}</span>
-        <span class="badge blue">المنطقة: ${hit.city}</span>
+        <span class="badge ${hit.spam_score >= 70 ? 'danger' : 'emerald'}">التصنيف: ${escapeHtml(hit.category)}</span>
+        <span class="badge blue">المنطقة: ${escapeHtml(hit.city)}</span>
         ${hit.verified ? '<span class="badge gold">✔ رقم رسمي موثق</span>' : ''}
       </div>
     `;
   } else {
-    box.innerHTML = `الرقم <strong>${n}</strong> غير موجود في العينة المحلية — اربط رابط Cloudflare Worker API للبحث السحابي الكامل.`;
+    box.textContent = `الرقم ${n} غير موجود في العينة المحلية — اربط رابط Cloudflare Worker API للبحث السحابي الكامل.`;
   }
 });
 
@@ -199,15 +215,15 @@ document.getElementById('btn-my-tags')?.addEventListener('click', async () => {
   const box = document.getElementById('lookup-result');
   const api = getApiBase();
   if (!api) {
-    box.innerHTML = 'لعرض <strong>الناس مسمياك إيه ومن بحث عنك</strong>، أدخل رابط Cloudflare Workers API الخاص بك بالأعلى أو افتح التطبيق على أندرويد.';
+    box.textContent = 'لعرض الناس مسمياك إيه ومن بحث عنك (محمية بمصادقة ملكية الحساب)، استخدم التطبيق على أندرويد أو اربط رابط Cloudflare Workers API.';
     return;
   }
   const res = await fetch(`${api}/api/v1/my-tags?phone=${encodeURIComponent(phone)}`);
-  const data = await res.json();
-  box.innerHTML = `<pre>${JSON.stringify(data, null, 2)}</pre>`;
+  const pre = document.createElement('pre');
+  pre.textContent = JSON.stringify(await res.json(), null, 2);
+  box.replaceChildren(pre);
 });
 
-// File loader into textarea
 document.getElementById('ds-file')?.addEventListener('change', async (ev) => {
   const file = ev.target.files?.[0];
   if (!file) return;
@@ -224,11 +240,11 @@ function previewFiltered() {
   const statsEl = document.getElementById('ai-filter-stats');
   statsEl.classList.remove('hidden');
   statsEl.innerHTML = `
-    <div class="stat-box"><strong>${stats.raw}</strong>إجمالي السجلات</div>
-    <div class="stat-box"><strong>${stats.clean}</strong>سجلات نظيفة مقبولة</div>
-    <div class="stat-box"><strong>${stats.rejected}</strong>مرفوضة (ألفاظ/تالف)</div>
-    <div class="stat-box"><strong>${stats.duplicates}</strong>مكررات تم دمجها</div>
-    <div class="stat-box danger"><strong>${stats.flaggedScam}</strong>نصب منتحل تم كشفه آلياً</div>
+    <div class="stat-box"><strong>${Number(stats.raw)}</strong>إجمالي السجلات</div>
+    <div class="stat-box"><strong>${Number(stats.clean)}</strong>سجلات نظيفة مقبولة</div>
+    <div class="stat-box"><strong>${Number(stats.rejected)}</strong>مرفوضة (ألفاظ/تالف)</div>
+    <div class="stat-box"><strong>${Number(stats.duplicates)}</strong>مكررات تم دمجها</div>
+    <div class="stat-box danger"><strong>${Number(stats.flaggedScam)}</strong>نصب منتحل تم كشفه آلياً</div>
   `;
 
   const previewEl = document.getElementById('ai-filter-preview');
@@ -240,11 +256,11 @@ function previewFiltered() {
       <tbody>
         ${records.slice(0, 50).map((r) => `
           <tr>
-            <td>${r.phone}</td>
-            <td>${r.name_ar}</td>
-            <td><span class="badge ${r.category === 'scam' ? 'danger' : 'emerald'}">${r.category}</span></td>
-            <td>${r.city}</td>
-            <td>${r.spam_score}%</td>
+            <td>${escapeHtml(r.phone)}</td>
+            <td>${escapeHtml(r.name_ar)}</td>
+            <td><span class="badge ${r.category === 'scam' ? 'danger' : 'emerald'}">${escapeHtml(r.category)}</span></td>
+            <td>${escapeHtml(r.city)}</td>
+            <td>${Number(r.spam_score)}%</td>
           </tr>
         `).join('')}
       </tbody>
@@ -270,8 +286,8 @@ document.getElementById('btn-upload-dataset')?.addEventListener('click', async (
   const token = document.getElementById('admin-token').value.trim();
   const name = document.getElementById('ds-name').value.trim();
   const country = document.getElementById('ds-country').value;
-  if (!api) {
-    alert('تمت الفلترة محلياً بنجاح! لرفعها وتعميمها سحابياً على Cloudflare D1 و R2، أدخل رابط Cloudflare Workers API في تبويب البحث أولاً.');
+  if (!api || !token) {
+    alert('أدخل رابط Cloudflare Workers API ومفتاح الإدارة (ADMIN_TOKEN) أولاً.');
     return;
   }
   const res = await fetch(`${api}/api/v1/admin/datasets/upload`, {
@@ -296,7 +312,9 @@ document.getElementById('btn-publish-app')?.addEventListener('click', async () =
     changelog_ar: document.getElementById('app-changelog').value.trim(),
   };
   if (!api) {
-    statusEl.innerHTML = 'معاينة محلية جاهزة للنشر على Cloudflare API:<pre>' + JSON.stringify(payload, null, 2) + '</pre>';
+    const pre = document.createElement('pre');
+    pre.textContent = JSON.stringify(payload, null, 2);
+    statusEl.replaceChildren(pre);
     return;
   }
   const token = document.getElementById('admin-token').value.trim();
@@ -305,7 +323,9 @@ document.getElementById('btn-publish-app')?.addEventListener('click', async () =
     headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token },
     body: JSON.stringify(payload),
   });
-  statusEl.innerHTML = `<pre>${JSON.stringify(await res.json(), null, 2)}</pre>`;
+  const pre = document.createElement('pre');
+  pre.textContent = JSON.stringify(await res.json(), null, 2);
+  statusEl.replaceChildren(pre);
 });
 
 async function loadAdminAnalyticsAndQueue() {
@@ -314,8 +334,8 @@ async function loadAdminAnalyticsAndQueue() {
   const statsEl = document.getElementById('admin-analytics-stats');
   const topEl = document.getElementById('admin-top-tables');
   const listEl = document.getElementById('admin-submissions-list');
-  if (!api) {
-    statsEl.innerHTML = '<div class="stat-box">أدخل رابط Cloudflare API في تبويب البحث أولاً</div>';
+  if (!api || !token) {
+    statsEl.innerHTML = '<div class="stat-box">أدخل رابط Cloudflare API ومفتاح الإدارة (ADMIN_TOKEN) أولاً</div>';
     return;
   }
   const headers = { 'X-Admin-Token': token };
@@ -328,20 +348,20 @@ async function loadAdminAnalyticsAndQueue() {
   const s = aData.summary || {};
 
   statsEl.innerHTML = `
-    <div class="stat-box"><strong>${s.total_callers ?? 0}</strong>إجمالي الأرقام</div>
-    <div class="stat-box"><strong>${s.verified_callers ?? 0}</strong>أنشطة موثّقة</div>
-    <div class="stat-box danger"><strong>${s.flagged_scams ?? 0}</strong>أرقام احتيال مرصودة</div>
-    <div class="stat-box"><strong>${s.total_lookups ?? 0}</strong>عمليات بحث</div>
-    <div class="stat-box"><strong>${s.active_family_links ?? 0}</strong>روابط درع العائلة</div>
-    <div class="stat-box"><strong>${s.pending_submissions ?? 0}</strong>طلبات بانتظار المراجعة</div>
+    <div class="stat-box"><strong>${Number(s.total_callers ?? 0)}</strong>إجمالي الأرقام</div>
+    <div class="stat-box"><strong>${Number(s.verified_callers ?? 0)}</strong>أنشطة موثّقة</div>
+    <div class="stat-box danger"><strong>${Number(s.flagged_scams ?? 0)}</strong>أرقام احتيال مرصودة</div>
+    <div class="stat-box"><strong>${Number(s.total_lookups ?? 0)}</strong>عمليات بحث</div>
+    <div class="stat-box"><strong>${Number(s.active_family_links ?? 0)}</strong>روابط درع العائلة</div>
+    <div class="stat-box"><strong>${Number(s.pending_submissions ?? 0)}</strong>طلبات بانتظار المراجعة</div>
   `;
 
   topEl.innerHTML = `
-    <h4>🔥 أكثر الأرقام بحثاً & أكثر أرقام النصب إبلاغاً</h4>
+    <h4>🔥 أكثر أرقام النصب إبلاغاً</h4>
     <table>
       <thead><tr><th>الرقم</th><th>الاسم / الوصف</th><th>بلاغات / خطر</th></tr></thead>
       <tbody>
-        ${(aData.top_reported_scams || []).map((r) => `<tr><td>${r.phone}</td><td>${r.name_ar || '-'}</td><td>${r.report_count} بلاغ (${r.spam_score}%)</td></tr>`).join('')}
+        ${(aData.top_reported_scams || []).map((r) => `<tr><td>${escapeHtml(r.phone)}</td><td>${escapeHtml(r.name_ar || '-')}</td><td>${Number(r.report_count)} بلاغ (${Number(r.spam_score)}%)</td></tr>`).join('')}
       </tbody>
     </table>
   `;
@@ -354,13 +374,13 @@ async function loadAdminAnalyticsAndQueue() {
         <tbody>
           ${subs.map((sub) => `
             <tr>
-              <td>${sub.submission_type}</td>
-              <td>${sub.phone}</td>
-              <td>${sub.name_ar || sub.notes || '-'} (${sub.city || ''})</td>
-              <td>${sub.source_channel}</td>
+              <td>${escapeHtml(sub.submission_type)}</td>
+              <td>${escapeHtml(sub.phone)}</td>
+              <td>${escapeHtml(sub.name_ar || sub.notes || '-')} (${escapeHtml(sub.city || '')})</td>
+              <td>${escapeHtml(sub.source_channel)}</td>
               <td>
-                <button class="btn primary" data-review-id="${sub.id}" data-decision="approved">✅ موافقة</button>
-                <button class="btn secondary" data-review-id="${sub.id}" data-decision="rejected">❌ رفض</button>
+                <button class="btn primary" data-review-id="${escapeHtml(sub.id)}" data-decision="approved">✅ موافقة</button>
+                <button class="btn secondary" data-review-id="${escapeHtml(sub.id)}" data-decision="rejected">❌ رفض</button>
               </td>
             </tr>
           `).join('')}

@@ -16,6 +16,7 @@ import {
 import {
   checkRateLimit,
   getAuthenticatedUser,
+  isAdminAuthorized as checkAdminSecret,
   signDeviceToken,
 } from './lib/security.js';
 import { handleTelegramWebhook } from './lib/telegramBot.js';
@@ -60,11 +61,35 @@ async function sha256Hex(str) {
 }
 
 function isAdminAuthorized(request, env) {
-  const expected = env.ADMIN_TOKEN || 'kashif-dev-admin-token';
-  const auth = request.headers.get('Authorization') || '';
-  const xAdmin = request.headers.get('X-Admin-Token') || '';
-  const token = xAdmin || (auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
-  return token && token === expected;
+  const res = checkAdminSecret(request, env);
+  return res.ok;
+}
+
+function requireAdminError(request, env) {
+  const res = checkAdminSecret(request, env);
+  if (res.misconfigured) {
+    return jsonResponse({ error: 'الخادم غير مهيأ — يجب ضبط ADMIN_TOKEN عبر wrangler secret put ADMIN_TOKEN' }, 503);
+  }
+  if (!res.ok) {
+    return jsonResponse({ error: 'غير مصرح — مفتاح الإدارة غير صالح' }, 401);
+  }
+  return null;
+}
+
+/**
+ * Row-Level BOLA/IDOR Ownership Verification:
+ * Verifies valid signed Bearer token AND confirms user.phone === targetPhone.
+ */
+async function requireOwnerError(request, env, targetPhone) {
+  if (env.REQUIRE_DEVICE_AUTH === '0') return null; // Explicit test/dev opt-out only
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) {
+    return jsonResponse({ error: 'مطلوب توثيق الحساب والجهاز (Authorization: Bearer Token)' }, 401);
+  }
+  if (targetPhone && user.phone !== targetPhone) {
+    return jsonResponse({ error: 'ممنوع الوصول (403) — لا تملك صلاحية على هذا الرقم أو العلاقة العائلية' }, 403);
+  }
+  return null;
 }
 
 async function sendFcmPush(env, token, payload) {
@@ -176,10 +201,12 @@ async function handleLookup(request, env, url) {
   return jsonResponse(result);
 }
 
-async function handleMyTags(env, url) {
+async function handleMyTags(request, env, url) {
   const rawPhone = url.searchParams.get('phone') || '';
   const norm = normalizePhone(rawPhone, env.DEFAULT_COUNTRY || 'EG');
   if (!norm) return jsonResponse({ error: 'رقم هاتف غير صالح' }, 400);
+  const authErr = await requireOwnerError(request, env, norm.phone);
+  if (authErr) return authErr;
 
   const phone = norm.phone;
   const tagsRes = await env.DB.prepare(
@@ -319,6 +346,8 @@ async function handleProfileUpdate(request, env) {
   const body = await request.json();
   const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
   if (!norm) return jsonResponse({ error: 'رقم هاتف غير صالح' }, 400);
+  const authErr = await requireOwnerError(request, env, norm.phone);
+  if (authErr) return authErr;
 
   const phone = norm.phone;
   const nameAr = cleanDisplayName(body.name_ar || body.name || '');
@@ -329,7 +358,7 @@ async function handleProfileUpdate(request, env) {
   await env.DB.prepare(
     `INSERT INTO phone_records
      (phone, country, name_ar, name_en, category, carrier, city, address, website, email, avatar_url, social_json, verified, trust_score, spam_score, dataset_id, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0.95, 0, 'self_profile', ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0.85, 0, 'self_profile', ?)
      ON CONFLICT(phone) DO UPDATE SET
        name_ar = excluded.name_ar,
        name_en = excluded.name_en,
@@ -367,6 +396,9 @@ async function handleUnlist(request, env) {
   const body = await request.json();
   const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
   if (!norm) return jsonResponse({ error: 'رقم هاتف غير صالح' }, 400);
+  const authErr = await requireOwnerError(request, env, norm.phone);
+  if (authErr) return authErr;
+
   const now = nowSec();
   await env.DB.prepare(
     `INSERT INTO phone_records (phone, country, unlisted, dataset_id, updated_at)
@@ -383,9 +415,8 @@ async function handleUnlist(request, env) {
  * Admin External Database Upload + Autonomous AI Filter + Automatic Global Sync (D1 + R2 Delta Pack)
  */
 async function handleAdminDatasetUpload(request, env) {
-  if (!isAdminAuthorized(request, env)) {
-    return jsonResponse({ error: 'غير مصرح — مطلوب مفتاح الإدارة (Admin Token)' }, 401);
-  }
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
 
   const body = await request.json();
   const datasetName = cleanDisplayName(body.name || 'External Dataset');
@@ -535,6 +566,8 @@ async function handleFamilyPairInit(request, env) {
   const body = await request.json();
   const guardian = normalizePhone(body.guardian_phone, env.DEFAULT_COUNTRY || 'EG');
   if (!guardian) return jsonResponse({ error: 'رقم الحامي غير صالح' }, 400);
+  const authErr = await requireOwnerError(request, env, guardian.phone);
+  if (authErr) return authErr;
 
   const id = randomId('fam');
   const code = randomPairingCode();
@@ -562,6 +595,8 @@ async function handleFamilyPairConfirm(request, env) {
   const code = String(body.pairing_code || '').trim().toUpperCase();
   const protectedNorm = normalizePhone(body.protected_phone, env.DEFAULT_COUNTRY || 'EG');
   if (!code || !protectedNorm) return jsonResponse({ error: 'كود الربط أو الرقم غير صالح' }, 400);
+  const authErr = await requireOwnerError(request, env, protectedNorm.phone);
+  if (authErr) return authErr;
 
   const link = await env.DB.prepare(`SELECT * FROM family_links WHERE pairing_code = ?`).bind(code).first();
   if (!link) return jsonResponse({ error: 'كود الربط غير موجود أو منتهي الصلاحية' }, 404);
@@ -583,9 +618,12 @@ async function handleFamilyPairConfirm(request, env) {
   });
 }
 
-async function handleFamilyMembers(env, url) {
+async function handleFamilyMembers(request, env, url) {
   const norm = normalizePhone(url.searchParams.get('phone') || '', env.DEFAULT_COUNTRY || 'EG');
   if (!norm) return jsonResponse({ error: 'رقم غير صالح' }, 400);
+  const authErr = await requireOwnerError(request, env, norm.phone);
+  if (authErr) return authErr;
+
   const asGuardian = await env.DB.prepare(
     `SELECT * FROM family_links WHERE guardian_phone = ? ORDER BY created_at DESC`
   )
@@ -606,6 +644,8 @@ async function handleFamilyAlert(request, env) {
   const body = await request.json();
   const protectedNorm = normalizePhone(body.protected_phone, env.DEFAULT_COUNTRY || 'EG');
   if (!protectedNorm) return jsonResponse({ error: 'رقم الجهاز المحمي غير صالح' }, 400);
+  const authErr = await requireOwnerError(request, env, protectedNorm.phone);
+  if (authErr) return authErr;
 
   const links = await env.DB.prepare(
     `SELECT * FROM family_links WHERE protected_phone = ? AND status = 'active'`
@@ -646,9 +686,12 @@ async function handleFamilyAlert(request, env) {
   return jsonResponse({ ok: true, alerts_dispatched: createdAlerts.length, alert_ids: createdAlerts });
 }
 
-async function handleFamilyAlertsList(env, url) {
+async function handleFamilyAlertsList(request, env, url) {
   const guardian = normalizePhone(url.searchParams.get('guardian') || '', env.DEFAULT_COUNTRY || 'EG');
   if (!guardian) return jsonResponse({ error: 'رقم الحامي غير صالح' }, 400);
+  const authErr = await requireOwnerError(request, env, guardian.phone);
+  if (authErr) return authErr;
+
   const res = await env.DB.prepare(
     `SELECT * FROM family_alerts WHERE guardian_phone = ? ORDER BY created_at DESC LIMIT 30`
   )
@@ -667,6 +710,10 @@ async function handleFamilyCommand(request, env) {
 
   const alert = await env.DB.prepare(`SELECT * FROM family_alerts WHERE id = ?`).bind(alertId).first();
   if (!alert) return jsonResponse({ error: 'التنبيه غير موجود' }, 404);
+
+  // CRITICAL BOLA/IDOR FIX: Verify the authenticated caller IS the guardian of THIS specific alert!
+  const authErr = await requireOwnerError(request, env, alert.guardian_phone);
+  if (authErr) return authErr;
 
   await env.DB.prepare(
     `UPDATE family_alerts SET remote_command = ?, status = ?, command_acked = 0, updated_at = ? WHERE id = ?`
@@ -688,9 +735,11 @@ async function handleFamilyCommand(request, env) {
   return jsonResponse({ ok: true, alert_id: alertId, command });
 }
 
-async function handleFamilyCommandsPoll(env, url) {
+async function handleFamilyCommandsPoll(request, env, url) {
   const norm = normalizePhone(url.searchParams.get('protected_phone') || '', env.DEFAULT_COUNTRY || 'EG');
   if (!norm) return jsonResponse({ error: 'رقم غير صالح' }, 400);
+  const authErr = await requireOwnerError(request, env, norm.phone);
+  if (authErr) return authErr;
 
   const pending = await env.DB.prepare(
     `SELECT id, caller_phone, remote_command, reason, updated_at
@@ -930,6 +979,10 @@ async function handleAdminReviewSubmission(request, env) {
       await env.DB.prepare(
         `UPDATE phone_records SET category = 'scam', spam_score = 95, updated_at = ? WHERE phone = ?`
       ).bind(now, sub.phone).run();
+    } else if (sub.submission_type === 'appeal') {
+      await env.DB.prepare(
+        `UPDATE phone_records SET category = 'personal', spam_score = 0, report_count = 0, name_ar = CASE WHEN ? != '' THEN ? ELSE name_ar END, updated_at = ? WHERE phone = ?`
+      ).bind(sub.name_ar || '', sub.name_ar || '', now, sub.phone).run();
     }
     if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${sub.phone}`);
   }
@@ -981,6 +1034,9 @@ async function handleFamilyRegisterToken(request, env) {
   if (!norm || fcmToken.length < 8) {
     return jsonResponse({ error: 'مطلوب رقم هاتف صالح وتوكن إشعارات (fcm_token)' }, 400);
   }
+  const authErr = await requireOwnerError(request, env, norm.phone);
+  if (authErr) return authErr;
+
   const now = nowSec();
   await env.DB.prepare(
     `INSERT INTO device_push_tokens (phone, device_id, fcm_token, platform, updated_at)
@@ -988,13 +1044,49 @@ async function handleFamilyRegisterToken(request, env) {
      ON CONFLICT(phone, device_id) DO UPDATE SET fcm_token = excluded.fcm_token, updated_at = excluded.updated_at`
   ).bind(norm.phone, deviceId, fcmToken, now).run();
 
-  // Keep both guardian and protected FCM tokens synchronized on all active/pending family links!
   await env.DB.prepare(`UPDATE family_links SET fcm_token_guardian = ? WHERE guardian_phone = ?`)
     .bind(fcmToken, norm.phone).run();
   await env.DB.prepare(`UPDATE family_links SET fcm_token_protected = ? WHERE protected_phone = ?`)
     .bind(fcmToken, norm.phone).run();
 
   return jsonResponse({ ok: true, phone: norm.phone, registered: true });
+}
+
+/**
+ * Innocent User Dispute & Appeal Endpoint — allows anyone falsely flagged as spam/scam
+ * to request immediate review & reputation restoration.
+ */
+async function handleDisputeAppeal(request, env) {
+  const body = await request.json();
+  const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
+  const reason = cleanDisplayName(body.reason || 'طلب تصحيح تصنيف خاطئ للرقم');
+  if (!norm) return jsonResponse({ error: 'رقم هاتف غير صالح' }, 400);
+  const authErr = await requireOwnerError(request, env, norm.phone);
+  if (authErr) return authErr;
+
+  const id = randomId('apl');
+  await env.DB.prepare(
+    `INSERT INTO moderation_submissions
+     (id, submission_type, phone, name_ar, notes, submitted_by, source_channel, status, created_at)
+     VALUES (?, 'appeal', ?, ?, ?, ?, 'android', 'pending', ?)`
+  ).bind(id, norm.phone, cleanDisplayName(body.correct_name || ''), reason, norm.phone, nowSec()).run();
+
+  return jsonResponse({ ok: true, appeal_id: id, status: 'pending' });
+}
+
+/**
+ * Anonymized Arab Scam Map (zero PII) — aggregated scam hotspots by country & city.
+ */
+async function handleScamMap(env) {
+  const res = await env.DB.prepare(
+    `SELECT country, city, category, COUNT(*) AS incidents, ROUND(AVG(spam_score), 1) AS avg_risk
+     FROM phone_records
+     WHERE unlisted = 0 AND spam_score >= 60
+     GROUP BY country, city, category
+     ORDER BY incidents DESC
+     LIMIT 30`
+  ).all();
+  return jsonResponse({ generated_at: nowSec(), hotspots: res.results || [] });
 }
 
 async function handleDeviceAuthRegister(request, env) {
@@ -1005,12 +1097,16 @@ async function handleDeviceAuthRegister(request, env) {
     return jsonResponse({ error: 'مطلوب رقم هاتف صالح ومعرّف جهاز (device_id)' }, 400);
   }
   const now = nowSec();
-  const exp = now + 86400 * 30; // 30-day stateless HMAC token
-  const token = await signDeviceToken(
-    { phone: norm.phone, device_id: deviceId, iat: now, exp },
-    env.JWT_SECRET
-  );
-  return jsonResponse({ ok: true, phone: norm.phone, token, expires_at: exp });
+  const exp = now + 86400 * 30;
+  try {
+    const token = await signDeviceToken(
+      { phone: norm.phone, device_id: deviceId, iat: now, exp },
+      env
+    );
+    return jsonResponse({ ok: true, phone: norm.phone, token, expires_at: exp });
+  } catch (err) {
+    return jsonResponse({ error: 'الخادم غير مهيأ — يجب ضبط JWT_SECRET عبر wrangler secret put JWT_SECRET' }, 503);
+  }
 }
 
 function safeJsonParse(str, fallback) {
@@ -1032,7 +1128,6 @@ export default {
     const method = request.method;
 
     try {
-      // Edge Rate Limiting against bulk scraping & abuse
       const maxPerMin = parseInt(env.RATE_LIMIT_PER_MIN || '120', 10);
       const rl = await checkRateLimit(request, env, path.startsWith('/api/v1/lookup') ? 'lookup' : 'api', maxPerMin, 60);
       if (!rl.allowed) {
@@ -1040,27 +1135,23 @@ export default {
       }
 
       if (path === '/api/v1/health' && method === 'GET') {
-        return jsonResponse({ status: 'ok', service: 'kashif-shield-api', version: '2.6.0', region: 'edge-mena', time: nowSec() });
+        return jsonResponse({ status: 'ok', service: 'kashif-shield-api', version: '2.7.0', region: 'edge-mena', time: nowSec() });
       }
       if (path === '/api/v1/auth/register' && method === 'POST') return await handleDeviceAuthRegister(request, env);
       if (path === '/api/v1/telegram/webhook' && method === 'POST') {
         return jsonResponse(await handleTelegramWebhook(request, env));
       }
 
-      // Optional strict device-auth guard for personal privacy routes (enable via REQUIRE_DEVICE_AUTH=1)
-      if (env.REQUIRE_DEVICE_AUTH === '1' && (path === '/api/v1/my-tags' || path === '/api/v1/privacy/unlist' || path === '/api/v1/family/command')) {
-        const user = await getAuthenticatedUser(request, env);
-        if (!user) return jsonResponse({ error: 'مطلوب توثيق الجهاز (Bearer Token)' }, 401);
-      }
-
       if (path === '/api/v1/lookup' && method === 'GET') return await handleLookup(request, env, url);
       if (path === '/api/v1/search' && method === 'GET') return await handleDirectorySearch(env, url);
-      if (path === '/api/v1/my-tags' && method === 'GET') return await handleMyTags(env, url);
+      if (path === '/api/v1/scam-map' && method === 'GET') return await handleScamMap(env);
+      if (path === '/api/v1/my-tags' && method === 'GET') return await handleMyTags(request, env, url);
       if (path === '/api/v1/tags/report' && method === 'POST') return await handleReportOrTag(request, env);
       if (path === '/api/v1/community/sync' && method === 'POST') return await handleCommunitySync(request, env);
       if (path === '/api/v1/profile/update' && method === 'POST') return await handleProfileUpdate(request, env);
       if (path === '/api/v1/privacy/unlist' && method === 'POST') return await handleUnlist(request, env);
       if (path === '/api/v1/submissions/business' && method === 'POST') return await handleSubmitBusiness(request, env);
+      if (path === '/api/v1/disputes/appeal' && method === 'POST') return await handleDisputeAppeal(request, env);
 
       // Admin External Dataset Ingestion, Moderation Queue & Live Usage Analytics
       if (path === '/api/v1/admin/datasets/upload' && method === 'POST') return await handleAdminDatasetUpload(request, env);
@@ -1073,15 +1164,15 @@ export default {
       if (path === '/api/v1/admin/analytics' && method === 'GET') return await handleAdminAnalytics(request, env);
       if (path === '/api/v1/sync/delta' && method === 'GET') return await handleSyncDelta(env);
 
-      // Family AI Shield + Push Token Registration + Remote Hangup
+      // Family AI Shield + Push Token Registration + Remote Hangup (all BOLA-protected!)
       if (path === '/api/v1/family/register-token' && method === 'POST') return await handleFamilyRegisterToken(request, env);
       if (path === '/api/v1/family/pair/init' && method === 'POST') return await handleFamilyPairInit(request, env);
       if (path === '/api/v1/family/pair/confirm' && method === 'POST') return await handleFamilyPairConfirm(request, env);
-      if (path === '/api/v1/family/members' && method === 'GET') return await handleFamilyMembers(env, url);
+      if (path === '/api/v1/family/members' && method === 'GET') return await handleFamilyMembers(request, env, url);
       if (path === '/api/v1/family/alert' && method === 'POST') return await handleFamilyAlert(request, env);
-      if (path === '/api/v1/family/alerts' && method === 'GET') return await handleFamilyAlertsList(env, url);
+      if (path === '/api/v1/family/alerts' && method === 'GET') return await handleFamilyAlertsList(request, env, url);
       if (path === '/api/v1/family/command' && method === 'POST') return await handleFamilyCommand(request, env);
-      if (path === '/api/v1/family/commands/poll' && method === 'GET') return await handleFamilyCommandsPoll(env, url);
+      if (path === '/api/v1/family/commands/poll' && method === 'GET') return await handleFamilyCommandsPoll(request, env, url);
 
       // Cloudflare Storefront & OTA Updater
       if (path === '/api/v1/store/apps' && method === 'GET') return await handleStoreApps(env);

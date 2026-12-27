@@ -31,7 +31,16 @@ public class CloudflareApiClient {
     }
 
     public boolean isConfigured() {
-        return !baseUrl.isEmpty() && (baseUrl.startsWith("http://") || baseUrl.startsWith("https://"));
+        return !baseUrl.isEmpty() && (baseUrl.startsWith("https://")
+                || baseUrl.startsWith("http://127.0.0.1")
+                || baseUrl.startsWith("http://10.0.2.2"));
+    }
+
+    public JSONObject registerDeviceAuth(String phone, String deviceId) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("phone", phone);
+        body.put("device_id", deviceId);
+        return post("/api/v1/auth/register", body);
     }
 
     public JSONObject get(String pathAndQuery) throws Exception {
