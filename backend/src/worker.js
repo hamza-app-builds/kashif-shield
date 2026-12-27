@@ -447,7 +447,7 @@ function readAdminDatasetRows(body, env) {
     return { error: 'الصيغ المدعومة هي CSV وTSV وJSON فقط بعد استخراج جداول SQLite إلى سجلات.' };
   }
   if (!Array.isArray(rawRows) || rawRows.length === 0) return { error: 'لا توجد سجلات صالحة داخل الملف المرفوع' };
-  if (rawRows.length > 20000) return { error: 'الحد الأقصى 20,000 سجل في الدفعة الواحدة؛ قسّم القاعدة إلى دفعات.' };
+  if (rawRows.length > 2000) return { error: 'الحد الأقصى 2,000 سجل في الدفعة الواحدة؛ قسّم القاعدة إلى دفعات أصغر.' };
   if (JSON.stringify(rawRows).length > 5_000_000) return { error: 'حجم البيانات بعد التحويل أكبر من 5 ميجابايت؛ قسّم القاعدة.' };
   const name = cleanDisplayName(body.name || '');
   const source = String(body.source || '').trim().slice(0, 500);
@@ -650,11 +650,22 @@ async function handleAdminDatasetUpload(request, env) {
   const now = nowSec();
   const previousByPhone = new Map();
   let newUniqueCount = 0;
-  for (const r of records) {
-    const previous = await env.DB.prepare('SELECT * FROM phone_records WHERE phone = ?').bind(r.phone).first();
-    previousByPhone.set(r.phone, previous || null);
-    if (!previous) newUniqueCount++;
+
+  // Batch indexed lookups in groups of 100 to stay below D1's bound-parameter cap.
+  for (let offset = 0; offset < records.length; offset += 100) {
+    const group = records.slice(offset, offset + 100);
+    const placeholders = group.map(() => '?').join(',');
+    const previousRows = await env.DB.prepare(
+      `SELECT * FROM phone_records WHERE phone IN (${placeholders})`
+    ).bind(...group.map(r => r.phone)).all();
+    const found = new Map((previousRows.results || []).map(row => [row.phone, row]));
+    for (const r of group) {
+      const previous = found.get(r.phone) || null;
+      previousByPhone.set(r.phone, previous);
+      if (!previous) newUniqueCount++;
+    }
   }
+
   const totalBefore = await env.DB.prepare('SELECT COUNT(*) AS total FROM phone_records WHERE unlisted = 0').first();
   if ((Number(totalBefore?.total) || 0) + newUniqueCount > 100000) {
     return jsonResponse({
@@ -664,38 +675,50 @@ async function handleAdminDatasetUpload(request, env) {
       limit: 100000,
     }, 409);
   }
-  for (const r of records) {
-    const previous = previousByPhone.get(r.phone);
-    await env.DB.prepare(
-      'INSERT INTO dataset_record_history (dataset_id, phone, previous_json) VALUES (?, ?, ?)'
-    ).bind(datasetId, r.phone, previous ? JSON.stringify(previous) : null).run();
 
-    await env.DB.prepare(
-      `INSERT INTO phone_records
-       (phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, dataset_id, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(phone) DO UPDATE SET
-         name_ar = CASE WHEN phone_records.verified = 1 AND excluded.verified = 0 THEN phone_records.name_ar ELSE excluded.name_ar END,
-         name_en = CASE WHEN excluded.name_en = '' THEN phone_records.name_en ELSE excluded.name_en END,
-         category = excluded.category,
-         carrier = CASE WHEN excluded.carrier = '' THEN phone_records.carrier ELSE excluded.carrier END,
-         city = CASE WHEN excluded.city = '' THEN phone_records.city ELSE excluded.city END,
-         address = CASE WHEN excluded.address = '' THEN phone_records.address ELSE excluded.address END,
-         website = CASE WHEN excluded.website = '' THEN phone_records.website ELSE excluded.website END,
-         email = CASE WHEN excluded.email = '' THEN phone_records.email ELSE excluded.email END,
-         verified = MAX(phone_records.verified, excluded.verified),
-         trust_score = MAX(phone_records.trust_score, excluded.trust_score),
-         spam_score = MAX(phone_records.spam_score, excluded.spam_score),
-         dataset_id = excluded.dataset_id,
-         updated_at = excluded.updated_at`
-    ).bind(
-      r.phone, r.country, r.name_ar, r.name_en, r.category, r.carrier || '', r.city || '',
-      r.address || '', r.website || '', r.email || '', r.verified ? 1 : 0,
-      r.trust_score ?? 0.7, r.spam_score ?? 0, datasetId, now
-    ).run();
+  const statements = [];
+  const upsertColumns = '(phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, dataset_id, updated_at)';
+  const upsertSql = `INSERT INTO phone_records ${upsertColumns}
+    VALUES %VALUES%
+    ON CONFLICT(phone) DO UPDATE SET
+      name_ar = CASE WHEN phone_records.verified = 1 AND excluded.verified = 0 THEN phone_records.name_ar ELSE excluded.name_ar END,
+      name_en = CASE WHEN excluded.name_en = '' THEN phone_records.name_en ELSE excluded.name_en END,
+      category = excluded.category,
+      carrier = CASE WHEN excluded.carrier = '' THEN phone_records.carrier ELSE excluded.carrier END,
+      city = CASE WHEN excluded.city = '' THEN phone_records.city ELSE excluded.city END,
+      address = CASE WHEN excluded.address = '' THEN phone_records.address ELSE excluded.address END,
+      website = CASE WHEN excluded.website = '' THEN phone_records.website ELSE excluded.website END,
+      email = CASE WHEN excluded.email = '' THEN phone_records.email ELSE excluded.email END,
+      verified = MAX(phone_records.verified, excluded.verified),
+      trust_score = MAX(phone_records.trust_score, excluded.trust_score),
+      spam_score = MAX(phone_records.spam_score, excluded.spam_score),
+      dataset_id = excluded.dataset_id,
+      updated_at = excluded.updated_at`;
+
+  // Six records per multi-row statement keeps each SQL statement under D1's 100-parameter limit.
+  for (let offset = 0; offset < records.length; offset += 6) {
+    const group = records.slice(offset, offset + 6);
+    const historyValues = group.map(() => '(?, ?, ?)').join(',');
+    const historyParams = [];
+    const upsertValues = group.map(() => '(' + Array(15).fill('?').join(',') + ')').join(',');
+    const upsertParams = [];
+    for (const r of group) {
+      const previous = previousByPhone.get(r.phone);
+      historyParams.push(datasetId, r.phone, previous ? JSON.stringify(previous) : null);
+      upsertParams.push(
+        r.phone, r.country, r.name_ar, r.name_en, r.category, r.carrier || '', r.city || '',
+        r.address || '', r.website || '', r.email || '', r.verified ? 1 : 0,
+        r.trust_score ?? 0.7, r.spam_score ?? 0, datasetId, now
+      );
+    }
+    statements.push(env.DB.prepare(
+      `INSERT INTO dataset_record_history (dataset_id, phone, previous_json) VALUES ${historyValues}`
+    ).bind(...historyParams));
+    statements.push(env.DB.prepare(upsertSql.replace('%VALUES%', upsertValues)).bind(...upsertParams));
   }
 
-  await env.DB.prepare(
+  // Include dataset provenance in the same atomic D1 batch as its records and rollback history.
+  statements.push(env.DB.prepare(
     `INSERT INTO datasets
      (id, name, source_type, raw_count, clean_count, rejected_count, flagged_scam_count, r2_delta_key, status, uploaded_at, source, license, checksum, published_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`
@@ -703,7 +726,9 @@ async function handleAdminDatasetUpload(request, env) {
     datasetId, input.name, input.format, stats.rawCount, stats.cleanCount,
     stats.rejectedInvalidPhone + stats.rejectedJunkOrProfane, stats.flaggedScamCount,
     'delta-packs/snapshot.json', now, input.source, input.license, checksum, now
-  ).run();
+  ));
+
+  await env.DB.batch(statements);
 
   const snapshot = await publishCurrentDirectorySnapshot(env, datasetId, input.name);
   await bumpDirectoryCacheVersion(env);
