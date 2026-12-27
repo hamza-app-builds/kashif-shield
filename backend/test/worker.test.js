@@ -716,7 +716,15 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
     assert.equal(removed.data.found, false);
   });
 
-  await t.test('13. Admin APK upload validates ZIP signature and returns SHA-256 metadata', async () => {
+  await t.test('13. Admin APK upload validates ZIP signature, SHA-256 and CORS headers', async () => {
+    const preflight = await worker.fetch(new Request('https://api.kashifshield.workers.dev/api/v1/admin/store/apps/upload', {
+      method: 'OPTIONS',
+      headers: { 'Access-Control-Request-Headers': 'content-type,x-admin-token,x-app-slug,x-app-version' },
+    }), env);
+    assert.equal(preflight.status, 204);
+    assert.match(preflight.headers.get('Access-Control-Allow-Headers') || '', /X-App-Slug/i);
+    assert.match(preflight.headers.get('Access-Control-Allow-Headers') || '', /X-App-Version/i);
+
     const invalid = await req(env, '/api/v1/admin/store/apps/upload', {
       method: 'POST',
       headers: {
