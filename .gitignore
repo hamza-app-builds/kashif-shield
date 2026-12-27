@@ -1,0 +1,15 @@
+# Secrets & Signing Keys (NEVER commit private signing keys or env secrets)
+*.keystore
+*.jks
+.env
+.env.*
+.dev.vars
+
+# Build intermediates
+android-app/build_out/
+android-app/.gradle/
+android-app/app/build/
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store

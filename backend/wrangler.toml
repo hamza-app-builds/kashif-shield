@@ -1,0 +1,34 @@
+name = "kashif-shield-api"
+main = "src/worker.js"
+compatibility_date = "2025-11-01"
+
+# Free Tier Cloudflare D1 Database (5 GB free, 5M reads/day)
+# Create with: npx wrangler d1 create kashif-shield-db
+[[d1_databases]]
+binding = "DB"
+database_name = "kashif-shield-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Free Tier Cloudflare KV (Edge Caller Cache <30ms in Egypt/MENA)
+# Create with: npx wrangler kv namespace create LOOKUP_CACHE
+[[kv_namespaces]]
+binding = "LOOKUP_CACHE"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+# Free Tier Cloudflare R2 (10 GB free + ZERO Egress fees for APKs & Offline DB Packs!)
+# Create with: npx wrangler r2 bucket create kashif-shield-assets
+[[r2_buckets]]
+binding = "ASSETS_BUCKET"
+bucket_name = "kashif-shield-assets"
+
+[vars]
+APP_ENV = "production"
+DEFAULT_COUNTRY = "EG"
+RATE_LIMIT_PER_MIN = "120"
+REQUIRE_DEVICE_AUTH = "0"
+STOREFRONT_URL = "https://kashif-shield-store.pages.dev"
+# Set secrets via:
+#   npx wrangler secret put ADMIN_TOKEN
+#   npx wrangler secret put JWT_SECRET
+#   npx wrangler secret put FCM_SERVER_KEY
+#   npx wrangler secret put TELEGRAM_BOT_TOKEN

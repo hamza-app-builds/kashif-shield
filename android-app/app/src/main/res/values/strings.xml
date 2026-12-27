@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">كاشف شيلد</string>
+    <string name="accessibility_service_label">كاشف شيلد — مساعد التسجيل الذكي وحماية المكالمات</string>
+    <string name="accessibility_service_description">يُستخدم اختيارياً وبموافقتك الصريحة لتحسين جودة التقاط صوت المكالمة للذكاء الاصطناعي المحلي (تلخيص المكالمات وكشف المحتالين) بدون رفع أي صوت للإنترنت.</string>
+</resources>

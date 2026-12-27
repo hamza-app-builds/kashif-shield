@@ -1,0 +1,907 @@
+/**
+ * Kashif Shield — Cloudflare Workers Zero-Cost Scalable API
+ * Bindings: DB (D1), LOOKUP_CACHE (KV), ASSETS_BUCKET (R2), ADMIN_TOKEN, FCM_SERVER_KEY
+ */
+
+import {
+  cleanDisplayName,
+  inferCarrierAndCity,
+  inferCountry,
+  isJunkOrProfane,
+  normalizeArabic,
+  normalizePhone,
+  parseDelimitedText,
+  runAutonomousAiDatasetFilter,
+} from './lib/aiFilter.js';
+import {
+  checkRateLimit,
+  getAuthenticatedUser,
+  signDeviceToken,
+} from './lib/security.js';
+import { handleTelegramWebhook } from './lib/telegramBot.js';
+
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token',
+};
+
+function jsonResponse(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...CORS_HEADERS,
+      ...extraHeaders,
+    },
+  });
+}
+
+function nowSec() {
+  return Math.floor(Date.now() / 1000);
+}
+
+function randomId(prefix) {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function randomPairingCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
+async function sha256Hex(str) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function isAdminAuthorized(request, env) {
+  const expected = env.ADMIN_TOKEN || 'kashif-dev-admin-token';
+  const auth = request.headers.get('Authorization') || '';
+  const xAdmin = request.headers.get('X-Admin-Token') || '';
+  const token = xAdmin || (auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
+  return token && token === expected;
+}
+
+async function sendFcmPush(env, token, payload) {
+  if (!token || !env.FCM_SERVER_KEY) return false;
+  try {
+    const res = await fetch('https://fcm.googleapis.com/fcm/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `key=${env.FCM_SERVER_KEY}`,
+      },
+      body: JSON.stringify({ to: token, priority: 'high', data: payload }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function handleLookup(request, env, url) {
+  const rawPhone = url.searchParams.get('phone') || '';
+  const defaultCountry = url.searchParams.get('country') || env.DEFAULT_COUNTRY || 'EG';
+  const viewerRaw = url.searchParams.get('viewer') || '';
+  const viewerName = cleanDisplayName(url.searchParams.get('viewer_name') || '');
+  const ghostMode = url.searchParams.get('ghost') === '1' ? 1 : 0;
+
+  const norm = normalizePhone(rawPhone, defaultCountry);
+  if (!norm) return jsonResponse({ error: 'رقم هاتف غير صالح' }, 400);
+
+  const phone = norm.phone;
+  const cacheKey = `lookup:${phone}`;
+
+  // Record lookup event (respecting Ghost Mode!)
+  if (viewerRaw) {
+    const viewerNorm = normalizePhone(viewerRaw, defaultCountry);
+    if (viewerNorm && viewerNorm.phone !== phone) {
+      await env.DB.prepare(
+        `INSERT INTO lookup_events (target_phone, viewer_phone, viewer_name, ghost_mode, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+        .bind(phone, viewerNorm.phone, viewerName, ghostMode, nowSec())
+        .run();
+    }
+  }
+
+  // 1) Edge KV Cache (<25ms latency in Cairo/MENA)
+  if (env.LOOKUP_CACHE) {
+    const cached = await env.LOOKUP_CACHE.get(cacheKey, 'json');
+    if (cached) {
+      return jsonResponse({ ...cached, cache_hit: true });
+    }
+  }
+
+  // 2) Query D1 database
+  const record = await env.DB.prepare(`SELECT * FROM phone_records WHERE phone = ?`).bind(phone).first();
+  if (record && record.unlisted === 1) {
+    return jsonResponse({
+      phone,
+      found: false,
+      unlisted: true,
+      ...inferCarrierAndCity(phone),
+      ...inferCountry(phone),
+    });
+  }
+
+  const tagsRes = await env.DB.prepare(
+    `SELECT tag_text, COUNT(*) AS cnt, MAX(created_at) AS last_seen
+     FROM contact_tags
+     WHERE phone = ? AND is_offensive = 0
+     GROUP BY normalized_tag
+     ORDER BY cnt DESC, last_seen DESC
+     LIMIT 12`
+  )
+    .bind(phone)
+    .all();
+
+  const { carrier, city } = inferCarrierAndCity(phone, record?.city || '');
+  const { country, countryNameAr } = inferCountry(phone);
+
+  const result = {
+    phone,
+    found: Boolean(record || (tagsRes.results && tagsRes.results.length > 0)),
+    country: record?.country || country,
+    country_name_ar: countryNameAr,
+    name_ar: record?.name_ar || (tagsRes.results?.[0]?.tag_text ?? ''),
+    name_en: record?.name_en || '',
+    category: record?.category || 'personal',
+    carrier: record?.carrier || carrier,
+    city: record?.city || city,
+    address: record?.address || '',
+    website: record?.website || '',
+    email: record?.email || '',
+    avatar_url: record?.avatar_url || '',
+    social: safeJsonParse(record?.social_json, {}),
+    verified: Boolean(record?.verified),
+    trust_score: record?.trust_score ?? 0.5,
+    spam_score: record?.spam_score ?? 0,
+    report_count: record?.report_count ?? 0,
+    tags: (tagsRes.results || []).map((t) => ({ text: t.tag_text, count: t.cnt })),
+    whatsapp_url: phone.startsWith('+') ? `https://wa.me/${phone.slice(1)}` : '',
+    telegram_url: phone.startsWith('+') ? `https://t.me/${phone}` : '',
+    cache_hit: false,
+  };
+
+  if (env.LOOKUP_CACHE && result.found) {
+    await env.LOOKUP_CACHE.put(cacheKey, JSON.stringify(result), { expirationTtl: 900 });
+  }
+
+  return jsonResponse(result);
+}
+
+async function handleMyTags(env, url) {
+  const rawPhone = url.searchParams.get('phone') || '';
+  const norm = normalizePhone(rawPhone, env.DEFAULT_COUNTRY || 'EG');
+  if (!norm) return jsonResponse({ error: 'رقم هاتف غير صالح' }, 400);
+
+  const phone = norm.phone;
+  const tagsRes = await env.DB.prepare(
+    `SELECT tag_text, COUNT(*) AS cnt, MAX(created_at) AS last_seen
+     FROM contact_tags
+     WHERE phone = ? AND is_offensive = 0
+     GROUP BY normalized_tag
+     ORDER BY cnt DESC, last_seen DESC
+     LIMIT 50`
+  )
+    .bind(phone)
+    .all();
+
+  const viewersRes = await env.DB.prepare(
+    `SELECT viewer_phone, viewer_name, created_at
+     FROM lookup_events
+     WHERE target_phone = ? AND ghost_mode = 0
+     ORDER BY created_at DESC
+     LIMIT 25`
+  )
+    .bind(phone)
+    .all();
+
+  const ghostCountRow = await env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM lookup_events WHERE target_phone = ? AND ghost_mode = 1`
+  )
+    .bind(phone)
+    .first();
+
+  return jsonResponse({
+    phone,
+    total_tags: (tagsRes.results || []).length,
+    tags: (tagsRes.results || []).map((t) => ({
+      text: t.tag_text,
+      count: t.cnt,
+      last_seen: t.last_seen,
+    })),
+    who_searched_me: viewersRes.results || [],
+    anonymous_searches_count: ghostCountRow?.cnt ?? 0,
+  });
+}
+
+async function handleReportOrTag(request, env) {
+  const body = await request.json();
+  const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
+  if (!norm) return jsonResponse({ error: 'رقم هاتف غير صالح' }, 400);
+
+  const phone = norm.phone;
+  const now = nowSec();
+  const contributorHash = await sha256Hex(String(body.reporter_phone || body.device_id || 'anon'));
+  const suggestedName = cleanDisplayName(body.name || '');
+  const isSpam = Boolean(body.is_spam);
+  const category = String(body.category || (isSpam ? 'scam' : 'personal')).toLowerCase();
+
+  let tagSaved = false;
+  if (suggestedName && !isJunkOrProfane(suggestedName)) {
+    const normTag = normalizeArabic(suggestedName);
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO contact_tags (phone, tag_text, normalized_tag, contributor_hash, trust_weight, is_offensive, created_at)
+       VALUES (?, ?, ?, ?, 1.0, 0, ?)`
+    )
+      .bind(phone, suggestedName, normTag, contributorHash, now)
+      .run();
+    tagSaved = true;
+  }
+
+  const existing = await env.DB.prepare(`SELECT * FROM phone_records WHERE phone = ?`).bind(phone).first();
+  const { carrier, city } = inferCarrierAndCity(phone, existing?.city || '');
+
+  if (existing) {
+    const newReports = (existing.report_count || 0) + (isSpam ? 1 : 0);
+    const newSpam = isSpam ? Math.min(100, Math.max(existing.spam_score || 0, 55) + 12) : existing.spam_score || 0;
+    const newName = existing.verified ? existing.name_ar : (existing.name_ar || suggestedName);
+    await env.DB.prepare(
+      `UPDATE phone_records
+       SET name_ar = ?, category = ?, spam_score = ?, report_count = ?, updated_at = ?
+       WHERE phone = ?`
+    )
+      .bind(newName, isSpam && !existing.verified ? 'scam' : existing.category, newSpam, newReports, now, phone)
+      .run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO phone_records
+       (phone, country, name_ar, name_en, category, carrier, city, verified, trust_score, spam_score, report_count, dataset_id, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0.72, ?, ?, 'community', ?)`
+    )
+      .bind(
+        phone,
+        norm.country,
+        suggestedName || (isSpam ? 'رقم مزعج / محتال محتمل' : ''),
+        suggestedName,
+        category,
+        carrier,
+        city,
+        isSpam ? 70 : 0,
+        isSpam ? 1 : 0,
+        now
+      )
+      .run();
+  }
+
+  if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${phone}`);
+  return jsonResponse({ ok: true, phone, tag_saved: tagSaved });
+}
+
+async function handleCommunitySync(request, env) {
+  const body = await request.json();
+  if (body.explicit_consent !== true) {
+    return jsonResponse({ error: 'يتطلب موافقة المستخدم الصريحة (Opt-In Consent)' }, 400);
+  }
+  const contacts = Array.isArray(body.contacts) ? body.contacts.slice(0, 500) : [];
+  const contributorHash = await sha256Hex(String(body.user_phone || body.device_id || 'member'));
+  const now = nowSec();
+  let accepted = 0;
+  let filteredOut = 0;
+
+  for (const c of contacts) {
+    const norm = normalizePhone(c.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
+    const cleanName = cleanDisplayName(c.name || '');
+    if (!norm || isJunkOrProfane(cleanName)) {
+      filteredOut += 1;
+      continue;
+    }
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO contact_tags (phone, tag_text, normalized_tag, contributor_hash, trust_weight, is_offensive, created_at)
+       VALUES (?, ?, ?, ?, 1.0, 0, ?)`
+    )
+      .bind(norm.phone, cleanName, normalizeArabic(cleanName), contributorHash, now)
+      .run();
+    accepted += 1;
+  }
+
+  return jsonResponse({ ok: true, accepted, filtered_out: filteredOut });
+}
+
+async function handleProfileUpdate(request, env) {
+  const body = await request.json();
+  const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
+  if (!norm) return jsonResponse({ error: 'رقم هاتف غير صالح' }, 400);
+
+  const phone = norm.phone;
+  const nameAr = cleanDisplayName(body.name_ar || body.name || '');
+  const { carrier, city } = inferCarrierAndCity(phone, cleanDisplayName(body.city || ''));
+  const socialJson = JSON.stringify(body.social || {});
+  const now = nowSec();
+
+  await env.DB.prepare(
+    `INSERT INTO phone_records
+     (phone, country, name_ar, name_en, category, carrier, city, address, website, email, avatar_url, social_json, verified, trust_score, spam_score, dataset_id, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0.95, 0, 'self_profile', ?)
+     ON CONFLICT(phone) DO UPDATE SET
+       name_ar = excluded.name_ar,
+       name_en = excluded.name_en,
+       city = excluded.city,
+       address = excluded.address,
+       website = excluded.website,
+       email = excluded.email,
+       avatar_url = excluded.avatar_url,
+       social_json = excluded.social_json,
+       unlisted = 0,
+       updated_at = excluded.updated_at`
+  )
+    .bind(
+      phone,
+      norm.country,
+      nameAr,
+      cleanDisplayName(body.name_en || nameAr),
+      String(body.category || 'personal'),
+      carrier,
+      city,
+      cleanDisplayName(body.address || ''),
+      String(body.website || '').slice(0, 160),
+      String(body.email || '').slice(0, 120),
+      String(body.avatar_url || '').slice(0, 240),
+      socialJson,
+      now
+    )
+    .run();
+
+  if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${phone}`);
+  return jsonResponse({ ok: true, phone });
+}
+
+async function handleUnlist(request, env) {
+  const body = await request.json();
+  const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
+  if (!norm) return jsonResponse({ error: 'رقم هاتف غير صالح' }, 400);
+  const now = nowSec();
+  await env.DB.prepare(
+    `INSERT INTO phone_records (phone, country, unlisted, dataset_id, updated_at)
+     VALUES (?, ?, 1, 'privacy_unlist', ?)
+     ON CONFLICT(phone) DO UPDATE SET unlisted = 1, updated_at = excluded.updated_at`
+  )
+    .bind(norm.phone, norm.country, now)
+    .run();
+  if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${norm.phone}`);
+  return jsonResponse({ ok: true, phone: norm.phone, unlisted: true });
+}
+
+/**
+ * Admin External Database Upload + Autonomous AI Filter + Automatic Global Sync (D1 + R2 Delta Pack)
+ */
+async function handleAdminDatasetUpload(request, env) {
+  if (!isAdminAuthorized(request, env)) {
+    return jsonResponse({ error: 'غير مصرح — مطلوب مفتاح الإدارة (Admin Token)' }, 401);
+  }
+
+  const body = await request.json();
+  const datasetName = cleanDisplayName(body.name || 'External Dataset');
+  const format = String(body.format || 'json').toLowerCase();
+  const defaultCountry = body.default_country || env.DEFAULT_COUNTRY || 'EG';
+  const datasetId = randomId('ds');
+
+  let rawRows = [];
+  if (format === 'csv') {
+    rawRows = parseDelimitedText(body.content || '', ',');
+  } else if (format === 'tsv') {
+    rawRows = parseDelimitedText(body.content || '', '\t');
+  } else {
+    rawRows = Array.isArray(body.records)
+      ? body.records
+      : safeJsonParse(body.content || '[]', []);
+  }
+
+  if (!Array.isArray(rawRows) || rawRows.length === 0) {
+    return jsonResponse({ error: 'لا توجد سجلات صالحة داخل الملف المرفوع' }, 400);
+  }
+
+  const { records, stats } = runAutonomousAiDatasetFilter(rawRows, {
+    defaultCountry,
+    datasetId,
+  });
+
+  // Upsert filtered clean records into D1
+  for (const r of records) {
+    await env.DB.prepare(
+      `INSERT INTO phone_records
+       (phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, dataset_id, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(phone) DO UPDATE SET
+         name_ar = CASE WHEN phone_records.verified = 1 AND excluded.verified = 0 THEN phone_records.name_ar ELSE excluded.name_ar END,
+         name_en = excluded.name_en,
+         category = excluded.category,
+         carrier = excluded.carrier,
+         city = excluded.city,
+         address = excluded.address,
+         website = excluded.website,
+         email = excluded.email,
+         verified = MAX(phone_records.verified, excluded.verified),
+         trust_score = MAX(phone_records.trust_score, excluded.trust_score),
+         spam_score = MAX(phone_records.spam_score, excluded.spam_score),
+         dataset_id = excluded.dataset_id,
+         updated_at = excluded.updated_at`
+    )
+      .bind(
+        r.phone, r.country, r.name_ar, r.name_en, r.category,
+        r.carrier, r.city, r.address, r.website, r.email,
+        r.verified, r.trust_score, r.spam_score, r.dataset_id, r.updated_at
+      )
+      .run();
+    if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${r.phone}`);
+  }
+
+  // Generate Offline Delta Sync Pack on Cloudflare R2 so Android apps sync automatically!
+  const deltaKey = `delta-packs/${datasetId}.json`;
+  const deltaPack = {
+    dataset_id: datasetId,
+    name: datasetName,
+    generated_at: nowSec(),
+    count: records.length,
+    records,
+  };
+  if (env.ASSETS_BUCKET) {
+    await env.ASSETS_BUCKET.put(deltaKey, JSON.stringify(deltaPack), {
+      httpMetadata: { contentType: 'application/json' },
+    });
+    await env.ASSETS_BUCKET.put('delta-packs/latest.json', JSON.stringify(deltaPack), {
+      httpMetadata: { contentType: 'application/json' },
+    });
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO datasets (id, name, source_type, raw_count, clean_count, rejected_count, flagged_scam_count, r2_delta_key, status, uploaded_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`
+  )
+    .bind(
+      datasetId,
+      datasetName,
+      format,
+      stats.rawCount,
+      stats.cleanCount,
+      stats.rejectedInvalidPhone + stats.rejectedJunkOrProfane,
+      stats.flaggedScamCount,
+      deltaKey,
+      nowSec()
+    )
+    .run();
+
+  return jsonResponse({
+    ok: true,
+    dataset_id: datasetId,
+    name: datasetName,
+    r2_delta_key: deltaKey,
+    ai_filter_stats: stats,
+  });
+}
+
+async function handleAdminListDatasets(request, env) {
+  if (!isAdminAuthorized(request, env)) {
+    return jsonResponse({ error: 'غير مصرح' }, 401);
+  }
+  const res = await env.DB.prepare(`SELECT * FROM datasets ORDER BY uploaded_at DESC LIMIT 50`).all();
+  return jsonResponse({ datasets: res.results || [] });
+}
+
+async function handleAdminDeleteDataset(request, env, datasetId) {
+  if (!isAdminAuthorized(request, env)) {
+    return jsonResponse({ error: 'غير مصرح' }, 401);
+  }
+  await env.DB.prepare(`DELETE FROM phone_records WHERE dataset_id = ?`).bind(datasetId).run();
+  await env.DB.prepare(`UPDATE datasets SET status = 'rolled_back' WHERE id = ?`).bind(datasetId).run();
+  return jsonResponse({ ok: true, rolled_back: datasetId });
+}
+
+async function handleSyncDelta(env) {
+  if (env.ASSETS_BUCKET) {
+    const obj = await env.ASSETS_BUCKET.get('delta-packs/latest.json');
+    if (obj) {
+      return new Response(obj.body, {
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+      });
+    }
+  }
+  const res = await env.DB.prepare(
+    `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, updated_at
+     FROM phone_records
+     WHERE unlisted = 0
+     ORDER BY updated_at DESC
+     LIMIT 2000`
+  ).all();
+  return jsonResponse({
+    dataset_id: 'live_d1_sync',
+    generated_at: nowSec(),
+    count: (res.results || []).length,
+    records: res.results || [],
+  });
+}
+
+/**
+ * Family AI Shield Endpoints — Pairing, Real-Time Scam Alerting, Remote Hangup & Block Command
+ */
+async function handleFamilyPairInit(request, env) {
+  const body = await request.json();
+  const guardian = normalizePhone(body.guardian_phone, env.DEFAULT_COUNTRY || 'EG');
+  if (!guardian) return jsonResponse({ error: 'رقم الحامي غير صالح' }, 400);
+
+  const id = randomId('fam');
+  const code = randomPairingCode();
+  await env.DB.prepare(
+    `INSERT INTO family_links (id, guardian_phone, guardian_name, protected_label, pairing_code, status, auto_hangup_otp, fcm_token_guardian, created_at)
+     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
+  )
+    .bind(
+      id,
+      guardian.phone,
+      cleanDisplayName(body.guardian_name || 'الحامي'),
+      cleanDisplayName(body.protected_label || 'الوالد / العائلة'),
+      code,
+      body.auto_hangup_otp === false ? 0 : 1,
+      String(body.fcm_token || ''),
+      nowSec()
+    )
+    .run();
+
+  return jsonResponse({ ok: true, link_id: id, pairing_code: code, qr_payload: `kashif://family/pair/${code}` });
+}
+
+async function handleFamilyPairConfirm(request, env) {
+  const body = await request.json();
+  const code = String(body.pairing_code || '').trim().toUpperCase();
+  const protectedNorm = normalizePhone(body.protected_phone, env.DEFAULT_COUNTRY || 'EG');
+  if (!code || !protectedNorm) return jsonResponse({ error: 'كود الربط أو الرقم غير صالح' }, 400);
+
+  const link = await env.DB.prepare(`SELECT * FROM family_links WHERE pairing_code = ?`).bind(code).first();
+  if (!link) return jsonResponse({ error: 'كود الربط غير موجود أو منتهي الصلاحية' }, 404);
+
+  await env.DB.prepare(
+    `UPDATE family_links
+     SET protected_phone = ?, fcm_token_protected = ?, status = 'active'
+     WHERE id = ?`
+  )
+    .bind(protectedNorm.phone, String(body.fcm_token || ''), link.id)
+    .run();
+
+  return jsonResponse({
+    ok: true,
+    link_id: link.id,
+    guardian_name: link.guardian_name,
+    guardian_phone: link.guardian_phone,
+    auto_hangup_otp: Boolean(link.auto_hangup_otp),
+  });
+}
+
+async function handleFamilyMembers(env, url) {
+  const norm = normalizePhone(url.searchParams.get('phone') || '', env.DEFAULT_COUNTRY || 'EG');
+  if (!norm) return jsonResponse({ error: 'رقم غير صالح' }, 400);
+  const asGuardian = await env.DB.prepare(
+    `SELECT * FROM family_links WHERE guardian_phone = ? ORDER BY created_at DESC`
+  )
+    .bind(norm.phone)
+    .all();
+  const asProtected = await env.DB.prepare(
+    `SELECT * FROM family_links WHERE protected_phone = ? AND status = 'active'`
+  )
+    .bind(norm.phone)
+    .all();
+  return jsonResponse({
+    protected_devices: asGuardian.results || [],
+    my_guardians: asProtected.results || [],
+  });
+}
+
+async function handleFamilyAlert(request, env) {
+  const body = await request.json();
+  const protectedNorm = normalizePhone(body.protected_phone, env.DEFAULT_COUNTRY || 'EG');
+  if (!protectedNorm) return jsonResponse({ error: 'رقم الجهاز المحمي غير صالح' }, 400);
+
+  const links = await env.DB.prepare(
+    `SELECT * FROM family_links WHERE protected_phone = ? AND status = 'active'`
+  )
+    .bind(protectedNorm.phone)
+    .all();
+
+  const callerPhone = String(body.caller_phone || 'رقم مجهول');
+  const riskScore = Math.min(100, Math.max(0, parseInt(body.risk_score || '85', 10)));
+  const reason = cleanDisplayName(body.reason || 'اشتباه في محاولة احتيال بالذكاء الاصطناعي');
+  const now = nowSec();
+  const createdAlerts = [];
+
+  for (const link of links.results || []) {
+    const alertId = randomId('alt');
+    await env.DB.prepare(
+      `INSERT INTO family_alerts (id, link_id, guardian_phone, protected_phone, protected_label, caller_phone, risk_score, reason, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`
+    )
+      .bind(
+        alertId, link.id, link.guardian_phone, protectedNorm.phone,
+        link.protected_label, callerPhone, riskScore, reason, now, now
+      )
+      .run();
+
+    await sendFcmPush(env, link.fcm_token_guardian, {
+      type: 'FAMILY_SCAM_ALERT',
+      alert_id: alertId,
+      protected_label: link.protected_label,
+      protected_phone: protectedNorm.phone,
+      caller_phone: callerPhone,
+      risk_score: String(riskScore),
+      reason,
+    });
+    createdAlerts.push(alertId);
+  }
+
+  return jsonResponse({ ok: true, alerts_dispatched: createdAlerts.length, alert_ids: createdAlerts });
+}
+
+async function handleFamilyAlertsList(env, url) {
+  const guardian = normalizePhone(url.searchParams.get('guardian') || '', env.DEFAULT_COUNTRY || 'EG');
+  if (!guardian) return jsonResponse({ error: 'رقم الحامي غير صالح' }, 400);
+  const res = await env.DB.prepare(
+    `SELECT * FROM family_alerts WHERE guardian_phone = ? ORDER BY created_at DESC LIMIT 30`
+  )
+    .bind(guardian.phone)
+    .all();
+  return jsonResponse({ alerts: res.results || [] });
+}
+
+async function handleFamilyCommand(request, env) {
+  const body = await request.json();
+  const alertId = String(body.alert_id || '');
+  const command = String(body.command || '').toUpperCase();
+  if (!['HANGUP_AND_BLOCK', 'WARN_ONLY', 'DISMISS'].includes(command)) {
+    return jsonResponse({ error: 'أمر غير مدعوم' }, 400);
+  }
+
+  const alert = await env.DB.prepare(`SELECT * FROM family_alerts WHERE id = ?`).bind(alertId).first();
+  if (!alert) return jsonResponse({ error: 'التنبيه غير موجود' }, 404);
+
+  await env.DB.prepare(
+    `UPDATE family_alerts SET remote_command = ?, status = ?, command_acked = 0, updated_at = ? WHERE id = ?`
+  )
+    .bind(command, command === 'DISMISS' ? 'dismissed' : 'command_sent', nowSec(), alertId)
+    .run();
+
+  const link = await env.DB.prepare(`SELECT * FROM family_links WHERE id = ?`).bind(alert.link_id).first();
+  if (link?.fcm_token_protected) {
+    await sendFcmPush(env, link.fcm_token_protected, {
+      type: 'FAMILY_REMOTE_COMMAND',
+      alert_id: alertId,
+      command,
+      caller_phone: alert.caller_phone,
+      guardian_name: link.guardian_name,
+    });
+  }
+
+  return jsonResponse({ ok: true, alert_id: alertId, command });
+}
+
+async function handleFamilyCommandsPoll(env, url) {
+  const norm = normalizePhone(url.searchParams.get('protected_phone') || '', env.DEFAULT_COUNTRY || 'EG');
+  if (!norm) return jsonResponse({ error: 'رقم غير صالح' }, 400);
+
+  const pending = await env.DB.prepare(
+    `SELECT id, caller_phone, remote_command, reason, updated_at
+     FROM family_alerts
+     WHERE protected_phone = ? AND remote_command != '' AND command_acked = 0
+     ORDER BY updated_at DESC
+     LIMIT 5`
+  )
+    .bind(norm.phone)
+    .all();
+
+  for (const row of pending.results || []) {
+    await env.DB.prepare(`UPDATE family_alerts SET command_acked = 1 WHERE id = ?`).bind(row.id).run();
+  }
+
+  return jsonResponse({ commands: pending.results || [] });
+}
+
+/**
+ * Multi-App Storefront & In-App OTA Self-Updater Endpoints
+ */
+async function handleStoreApps(env) {
+  const res = await env.DB.prepare(`SELECT * FROM store_apps ORDER BY updated_at DESC`).all();
+  return jsonResponse({ apps: res.results || [] });
+}
+
+async function handleStoreLatest(env, url) {
+  const slug = url.searchParams.get('slug') || 'kashif-shield';
+  const app = await env.DB.prepare(`SELECT * FROM store_apps WHERE slug = ?`).bind(slug).first();
+  if (!app) {
+    return jsonResponse({
+      slug,
+      latest_version: '1.0.0',
+      version_code: 1,
+      apk_download_url: `/api/v1/store/download/${slug}`,
+      changelog_ar: 'الإصدار الكامل الأول — كاشف المتصل والذكاء الاصطناعي المحلي ودرع العائلة',
+    });
+  }
+  return jsonResponse(app);
+}
+
+async function handleAdminPublishApp(request, env) {
+  if (!isAdminAuthorized(request, env)) {
+    return jsonResponse({ error: 'غير مصرح' }, 401);
+  }
+  const b = await request.json();
+  const slug = String(b.slug || '').toLowerCase().replace(/[^a-z0-9-_]/g, '');
+  if (!slug || !b.name_ar || !b.latest_version) {
+    return jsonResponse({ error: 'الحقول الأساسية مطلوبة (slug, name_ar, latest_version)' }, 400);
+  }
+  await env.DB.prepare(
+    `INSERT INTO store_apps
+     (slug, name_ar, name_en, tagline_ar, description_ar, category, latest_version, version_code, apk_r2_key, apk_download_url, apk_sha256, apk_size_bytes, virustotal_url, changelog_ar, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(slug) DO UPDATE SET
+       name_ar = excluded.name_ar,
+       name_en = excluded.name_en,
+       tagline_ar = excluded.tagline_ar,
+       description_ar = excluded.description_ar,
+       latest_version = excluded.latest_version,
+       version_code = excluded.version_code,
+       apk_r2_key = excluded.apk_r2_key,
+       apk_download_url = excluded.apk_download_url,
+       apk_sha256 = excluded.apk_sha256,
+       apk_size_bytes = excluded.apk_size_bytes,
+       virustotal_url = excluded.virustotal_url,
+       changelog_ar = excluded.changelog_ar,
+       updated_at = excluded.updated_at`
+  )
+    .bind(
+      slug,
+      cleanDisplayName(b.name_ar),
+      cleanDisplayName(b.name_en || b.name_ar),
+      cleanDisplayName(b.tagline_ar || ''),
+      String(b.description_ar || '').slice(0, 1000),
+      String(b.category || 'tools'),
+      String(b.latest_version),
+      parseInt(b.version_code || '1', 10),
+      String(b.apk_r2_key || `apks/${slug}-${b.latest_version}.apk`),
+      String(b.apk_download_url || `/api/v1/store/download/${slug}`),
+      String(b.apk_sha256 || ''),
+      parseInt(b.apk_size_bytes || '0', 10),
+      String(b.virustotal_url || ''),
+      String(b.changelog_ar || ''),
+      nowSec()
+    )
+    .run();
+
+  return jsonResponse({ ok: true, slug });
+}
+
+async function handleStoreDownload(env, slug) {
+  const app = await env.DB.prepare(`SELECT * FROM store_apps WHERE slug = ?`).bind(slug).first();
+  if (!app) return jsonResponse({ error: 'التطبيق غير موجود' }, 404);
+
+  await env.DB.prepare(`UPDATE store_apps SET downloads_count = downloads_count + 1 WHERE slug = ?`)
+    .bind(slug)
+    .run();
+
+  if (env.ASSETS_BUCKET && app.apk_r2_key) {
+    const file = await env.ASSETS_BUCKET.get(app.apk_r2_key);
+    if (file) {
+      return new Response(file.body, {
+        headers: {
+          'Content-Type': 'application/vnd.android.package-archive',
+          'Content-Disposition': `attachment; filename="${slug}-v${app.latest_version}.apk"`,
+          ...CORS_HEADERS,
+        },
+      });
+    }
+  }
+  return jsonResponse({
+    slug,
+    version: app.latest_version,
+    download_url: app.apk_download_url,
+    sha256: app.apk_sha256,
+    note: 'ارفع ملف الـ APK إلى R2 على المسار: ' + app.apk_r2_key,
+  });
+}
+
+async function handleDeviceAuthRegister(request, env) {
+  const body = await request.json();
+  const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
+  const deviceId = String(body.device_id || '').trim();
+  if (!norm || deviceId.length < 4) {
+    return jsonResponse({ error: 'مطلوب رقم هاتف صالح ومعرّف جهاز (device_id)' }, 400);
+  }
+  const now = nowSec();
+  const exp = now + 86400 * 30; // 30-day stateless HMAC token
+  const token = await signDeviceToken(
+    { phone: norm.phone, device_id: deviceId, iat: now, exp },
+    env.JWT_SECRET
+  );
+  return jsonResponse({ ok: true, phone: norm.phone, token, expires_at: exp });
+}
+
+function safeJsonParse(str, fallback) {
+  try {
+    return str ? JSON.parse(str) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const method = request.method;
+
+    try {
+      // Edge Rate Limiting against bulk scraping & abuse
+      const maxPerMin = parseInt(env.RATE_LIMIT_PER_MIN || '120', 10);
+      const rl = await checkRateLimit(request, env, path.startsWith('/api/v1/lookup') ? 'lookup' : 'api', maxPerMin, 60);
+      if (!rl.allowed) {
+        return jsonResponse({ error: 'تم تجاوز الحد المسموح من الطلبات مؤقتاً — حاول بعد دقيقة' }, 429);
+      }
+
+      if (path === '/api/v1/health' && method === 'GET') {
+        return jsonResponse({ status: 'ok', service: 'kashif-shield-api', version: '2.0.0', region: 'edge-mena', time: nowSec() });
+      }
+      if (path === '/api/v1/auth/register' && method === 'POST') return await handleDeviceAuthRegister(request, env);
+      if (path === '/api/v1/telegram/webhook' && method === 'POST') {
+        return jsonResponse(await handleTelegramWebhook(request, env));
+      }
+
+      // Optional strict device-auth guard for personal privacy routes (enable via REQUIRE_DEVICE_AUTH=1)
+      if (env.REQUIRE_DEVICE_AUTH === '1' && (path === '/api/v1/my-tags' || path === '/api/v1/privacy/unlist' || path === '/api/v1/family/command')) {
+        const user = await getAuthenticatedUser(request, env);
+        if (!user) return jsonResponse({ error: 'مطلوب توثيق الجهاز (Bearer Token)' }, 401);
+      }
+
+      if (path === '/api/v1/lookup' && method === 'GET') return await handleLookup(request, env, url);
+      if (path === '/api/v1/my-tags' && method === 'GET') return await handleMyTags(env, url);
+      if (path === '/api/v1/tags/report' && method === 'POST') return await handleReportOrTag(request, env);
+      if (path === '/api/v1/community/sync' && method === 'POST') return await handleCommunitySync(request, env);
+      if (path === '/api/v1/profile/update' && method === 'POST') return await handleProfileUpdate(request, env);
+      if (path === '/api/v1/privacy/unlist' && method === 'POST') return await handleUnlist(request, env);
+
+      // Admin External Dataset Ingestion & Offline Sync
+      if (path === '/api/v1/admin/datasets/upload' && method === 'POST') return await handleAdminDatasetUpload(request, env);
+      if (path === '/api/v1/admin/datasets' && method === 'GET') return await handleAdminListDatasets(request, env);
+      if (path.startsWith('/api/v1/admin/datasets/') && method === 'DELETE') {
+        return await handleAdminDeleteDataset(request, env, path.split('/').pop());
+      }
+      if (path === '/api/v1/sync/delta' && method === 'GET') return await handleSyncDelta(env);
+
+      // Family AI Shield + Remote Hangup
+      if (path === '/api/v1/family/pair/init' && method === 'POST') return await handleFamilyPairInit(request, env);
+      if (path === '/api/v1/family/pair/confirm' && method === 'POST') return await handleFamilyPairConfirm(request, env);
+      if (path === '/api/v1/family/members' && method === 'GET') return await handleFamilyMembers(env, url);
+      if (path === '/api/v1/family/alert' && method === 'POST') return await handleFamilyAlert(request, env);
+      if (path === '/api/v1/family/alerts' && method === 'GET') return await handleFamilyAlertsList(env, url);
+      if (path === '/api/v1/family/command' && method === 'POST') return await handleFamilyCommand(request, env);
+      if (path === '/api/v1/family/commands/poll' && method === 'GET') return await handleFamilyCommandsPoll(env, url);
+
+      // Cloudflare Storefront & OTA Updater
+      if (path === '/api/v1/store/apps' && method === 'GET') return await handleStoreApps(env);
+      if (path === '/api/v1/store/latest' && method === 'GET') return await handleStoreLatest(env, url);
+      if (path === '/api/v1/admin/store/apps' && method === 'POST') return await handleAdminPublishApp(request, env);
+      if (path.startsWith('/api/v1/store/download/') && method === 'GET') {
+        return await handleStoreDownload(env, path.split('/').pop());
+      }
+
+      return jsonResponse({ error: 'المسار غير موجود', path }, 404);
+    } catch (err) {
+      return jsonResponse({ error: 'خطأ داخلي في الخادم', detail: String(err?.message || err) }, 500);
+    }
+  },
+};

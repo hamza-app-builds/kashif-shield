@@ -1,0 +1,291 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../src/worker.js';
+
+function createMockD1() {
+  const db = new DatabaseSync(':memory:');
+  const schemaPath = path.resolve(import.meta.dirname, '../migrations/0001_schema.sql');
+  db.exec(fs.readFileSync(schemaPath, 'utf8'));
+
+  return {
+    prepare(sql) {
+      let params = [];
+      const stmtApi = {
+        bind(...args) {
+          params = args;
+          return stmtApi;
+        },
+        async first() {
+          const stmt = db.prepare(sql);
+          const row = stmt.get(...params);
+          return row ?? null;
+        },
+        async all() {
+          const stmt = db.prepare(sql);
+          const rows = stmt.all(...params);
+          return { results: rows };
+        },
+        async run() {
+          const stmt = db.prepare(sql);
+          const res = stmt.run(...params);
+          return { success: true, meta: res };
+        },
+      };
+      return stmtApi;
+    },
+  };
+}
+
+function createMockKV() {
+  const store = new Map();
+  return {
+    async get(key, type) {
+      if (!store.has(key)) return null;
+      const val = store.get(key);
+      return type === 'json' ? JSON.parse(val) : val;
+    },
+    async put(key, val) {
+      store.set(key, typeof val === 'string' ? val : JSON.stringify(val));
+    },
+    async delete(key) {
+      store.delete(key);
+    },
+  };
+}
+
+function createMockR2() {
+  const objects = new Map();
+  return {
+    async put(key, body) {
+      objects.set(key, typeof body === 'string' ? body : String(body));
+    },
+    async get(key) {
+      if (!objects.has(key)) return null;
+      return { body: objects.get(key) };
+    },
+  };
+}
+
+function createEnv() {
+  return {
+    DB: createMockD1(),
+    LOOKUP_CACHE: createMockKV(),
+    ASSETS_BUCKET: createMockR2(),
+    ADMIN_TOKEN: 'secret-admin-key',
+    DEFAULT_COUNTRY: 'EG',
+  };
+}
+
+async function req(env, urlPath, options = {}) {
+  const request = new Request(`https://api.kashifshield.workers.dev${urlPath}`, options);
+  const res = await worker.fetch(request, env);
+  const data = await res.json();
+  return { status: res.status, data };
+}
+
+test('Full end-to-end Kashif Shield Cloudflare Workers API flow', async (t) => {
+  const env = createEnv();
+
+  await t.test('1. Health endpoint responds cleanly', async () => {
+    const { status, data } = await req(env, '/api/v1/health');
+    assert.equal(status, 200);
+    assert.equal(data.status, 'ok');
+  });
+
+  await t.test('2. Admin external CSV upload runs Autonomous AI Filter & generates R2 Delta Pack', async () => {
+    const csv = [
+      'phone,name_ar,name_en,city,verified',
+      '01099887766,شركة النور للصيانة,Al Nour Maintenance,القاهرة,true',
+      '01012345678,بنك مصر خدمة عملاء,Fake Bank Support,مصر,false',
+      '01233445566,test,unknown,مصر,false',
+      '19623,البنك الأهلي المصري,NBE Official,مصر,true',
+    ].join('\n');
+
+    const { status, data } = await req(env, '/api/v1/admin/datasets/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Token': 'secret-admin-key',
+      },
+      body: JSON.stringify({
+        name: 'Egypt Verified & Test Dataset',
+        format: 'csv',
+        content: csv,
+      }),
+    });
+
+    assert.equal(status, 200);
+    assert.equal(data.ok, true);
+    assert.equal(data.ai_filter_stats.rawCount, 4);
+    assert.equal(data.ai_filter_stats.rejectedJunkOrProfane, 1);
+    assert.equal(data.ai_filter_stats.cleanCount, 3);
+    // Personal mobile claiming to be a bank without verification must be auto-flagged as scam!
+    assert.equal(data.ai_filter_stats.flaggedScamCount, 1);
+
+    // Lookup the auto-flagged impersonator
+    const scamLookup = await req(env, '/api/v1/lookup?phone=01012345678');
+    assert.equal(scamLookup.status, 200);
+    assert.equal(scamLookup.data.category, 'scam');
+    assert.ok(scamLookup.data.spam_score >= 85);
+    assert.equal(scamLookup.data.carrier, 'فودافون مصر');
+
+    // Verify Offline Delta Pack was generated in R2
+    const delta = await req(env, '/api/v1/sync/delta');
+    assert.equal(delta.status, 200);
+    assert.equal(delta.data.count, 3);
+  });
+
+  await t.test('3. Community Opt-In Sync + My Tags + Who Searched Me (with Ghost Mode)', async () => {
+    const syncRes = await req(env, '/api/v1/community/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        explicit_consent: true,
+        user_phone: '01155554444',
+        contacts: [
+          { phone: '01099887766', name: 'مهندس أحمد - تكييفات' },
+          { phone: '01099887766', name: 'كلب' }, // should be auto-filtered by AI profanity filter!
+        ],
+      }),
+    });
+    assert.equal(syncRes.status, 200);
+    assert.equal(syncRes.data.accepted, 1);
+    assert.equal(syncRes.data.filtered_out, 1);
+
+    // Visible viewer searches the target
+    await req(env, '/api/v1/lookup?phone=01099887766&viewer=01222223333&viewer_name=كريم&ghost=0');
+    // Ghost viewer searches the target
+    await req(env, '/api/v1/lookup?phone=01099887766&viewer=01555556666&ghost=1');
+
+    const myTags = await req(env, '/api/v1/my-tags?phone=01099887766');
+    assert.equal(myTags.status, 200);
+    assert.equal(myTags.data.total_tags, 1);
+    assert.equal(myTags.data.tags[0].text, 'مهندس أحمد - تكييفات');
+    assert.equal(myTags.data.who_searched_me.length, 1);
+    assert.equal(myTags.data.who_searched_me[0].viewer_name, 'كريم');
+    assert.equal(myTags.data.anonymous_searches_count, 1);
+  });
+
+  await t.test('4. Family AI Shield: QR Pairing -> Scam Alert -> Remote Hangup & Block Command', async () => {
+    const init = await req(env, '/api/v1/family/pair/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        guardian_phone: '01011112222',
+        guardian_name: 'أحمد',
+        protected_label: 'والدي الحبيب',
+      }),
+    });
+    assert.equal(init.status, 200);
+    assert.ok(init.data.pairing_code.length === 6);
+
+    const confirm = await req(env, '/api/v1/family/pair/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairing_code: init.data.pairing_code,
+        protected_phone: '01299998888',
+      }),
+    });
+    assert.equal(confirm.status, 200);
+    assert.equal(confirm.data.guardian_name, 'أحمد');
+
+    // Protected phone detects OTP during unknown call -> fires alert
+    const alert = await req(env, '/api/v1/family/alert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        protected_phone: '01299998888',
+        caller_phone: '+201012345678',
+        risk_score: 96,
+        reason: 'وصول كود OTP بنكي أثناء مكالمة مع رقم مجهول',
+      }),
+    });
+    assert.equal(alert.status, 200);
+    assert.equal(alert.data.alerts_dispatched, 1);
+
+    // Guardian clicks Remote Hangup & Block!
+    const cmd = await req(env, '/api/v1/family/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        alert_id: alert.data.alert_ids[0],
+        command: 'HANGUP_AND_BLOCK',
+      }),
+    });
+    assert.equal(cmd.status, 200);
+
+    // Protected phone polls and immediately receives HANGUP_AND_BLOCK
+    const poll = await req(env, '/api/v1/family/commands/poll?protected_phone=01299998888');
+    assert.equal(poll.status, 200);
+    assert.equal(poll.data.commands.length, 1);
+    assert.equal(poll.data.commands[0].remote_command, 'HANGUP_AND_BLOCK');
+  });
+
+  await t.test('5. Cloudflare Multi-App Storefront & In-App OTA Self-Updater', async () => {
+    const pub = await req(env, '/api/v1/admin/store/apps', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Token': 'secret-admin-key',
+      },
+      body: JSON.stringify({
+        slug: 'kashif-shield',
+        name_ar: 'كاشف شيلد — Kashif Shield',
+        name_en: 'Kashif Shield',
+        tagline_ar: 'كاشف المتصل والذكاء الاصطناعي المحلي ودرع الحماية العائلية',
+        latest_version: '1.0.0',
+        version_code: 1,
+        apk_sha256: 'abc123',
+      }),
+    });
+    assert.equal(pub.status, 200);
+
+    const latest = await req(env, '/api/v1/store/latest?slug=kashif-shield');
+    assert.equal(latest.status, 200);
+    assert.equal(latest.data.latest_version, '1.0.0');
+  });
+
+  await t.test('6. HMAC-SHA256 Device Auth + Strict Privacy Guard', async () => {
+    const strictEnv = { ...env, REQUIRE_DEVICE_AUTH: '1', JWT_SECRET: 'super-secret-kashif-key' };
+    // Unauthenticated request to personal tags must be rejected with 401
+    const unauth = await req(strictEnv, '/api/v1/my-tags?phone=01099887766');
+    assert.equal(unauth.status, 401);
+
+    // Register device -> obtain signed token
+    const reg = await req(strictEnv, '/api/v1/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '01099887766', device_id: 'android-pixel-9-xyz' }),
+    });
+    assert.equal(reg.status, 200);
+    assert.ok(reg.data.token && reg.data.token.includes('.'));
+
+    // Authenticated request succeeds!
+    const authed = await req(strictEnv, '/api/v1/my-tags?phone=01099887766', {
+      headers: { Authorization: `Bearer ${reg.data.token}` },
+    });
+    assert.equal(authed.status, 200);
+    assert.equal(authed.data.total_tags, 1);
+  });
+
+  await t.test('7. Viral Telegram Bot Webhook looks up caller + teases app download', async () => {
+    const tg = await req(env, '/api/v1/telegram/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: {
+          chat: { id: 987654321 },
+          text: '01012345678',
+        },
+      }),
+    });
+    assert.equal(tg.status, 200);
+    assert.equal(tg.data.ok, true);
+    assert.ok(tg.data.preview_reply.includes('تحذير احتيال مؤكد'));
+    assert.ok(tg.data.preview_reply.includes('فودافون مصر'));
+  });
+});
