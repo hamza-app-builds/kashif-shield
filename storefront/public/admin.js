@@ -210,7 +210,8 @@
     try{
       const payload={slug:$('app-slug').value.trim(),name_ar:$('app-name').value.trim(),latest_version:$('app-version').value.trim(),version_code:Number($('app-vcode').value),apk_r2_key:$('app-r2-key').value.trim(),apk_sha256:$('app-sha').value.trim(),apk_size_bytes:Number($('app-size').value||0),virustotal_url:$('app-vt').value.trim(),description_ar:$('app-description').value,changelog_ar:$('app-changelog').value};
       if(!payload.latest_version||!Number.isInteger(payload.version_code)||payload.version_code<1)throw new Error('رقم الإصدار وVersion Code مطلوبان.');
-      if(payload.apk_sha256&&!/^[a-f0-9]{64}$/i.test(payload.apk_sha256))throw new Error('SHA-256 يجب أن يتكون من 64 رمزًا سداسيًا.');
+      if(!payload.apk_r2_key||!payload.apk_sha256||!payload.apk_size_bytes)throw new Error('ارفع ملف APK وتحقق من بصمته قبل نشر الإصدار.');
+      if(!/^[a-f0-9]{64}$/i.test(payload.apk_sha256))throw new Error('SHA-256 يجب أن يتكون من 64 رمزًا سداسيًا.');
       const d=await api('/api/v1/admin/store/apps',{method:'POST',body:JSON.stringify(payload)});
       msg('release-message','تم حفظ بيانات الإصدار '+d.slug+'. لم يتم رفع ملف APK نفسه.','success');
     }catch(e){msg('release-message',e.message,'error');}
