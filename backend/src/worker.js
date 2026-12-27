@@ -621,6 +621,19 @@ async function handleAdminDeleteDataset(request, env, datasetId) {
   if (!dataset) return jsonResponse({ error: 'قاعدة البيانات غير موجودة' }, 404);
   if (dataset.status === 'rolled_back') return jsonResponse({ ok: true, rolled_back: datasetId, already_rolled_back: true });
 
+  const superseded = await env.DB.prepare(
+    `SELECT COUNT(*) AS total
+     FROM dataset_record_history h
+     JOIN phone_records p ON p.phone = h.phone
+     WHERE h.dataset_id = ? AND p.dataset_id <> ?`
+  ).bind(datasetId, datasetId).first();
+  if ((Number(superseded?.total) || 0) > 0) {
+    return jsonResponse({
+      error: 'لا يمكن التراجع عن هذه الدفعة قبل التراجع عن الدفعات الأحدث التي عدّلت بعض سجلاتها.',
+      superseded_records: Number(superseded.total),
+      required_order: 'الأحدث أولًا ثم الأقدم',
+    }, 409);
+  }
   const history = await env.DB.prepare(
     'SELECT phone, previous_json FROM dataset_record_history WHERE dataset_id = ?'
   ).bind(datasetId).all();
