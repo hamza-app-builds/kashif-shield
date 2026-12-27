@@ -47,6 +47,15 @@ function nowSec() {
   return Math.floor(Date.now() / 1000);
 }
 
+async function bumpDirectoryCacheVersion(env) {
+  if (!env.LOOKUP_CACHE) return;
+  try {
+    await env.LOOKUP_CACHE.put('directory:version', randomId('dv'), { expirationTtl: 86400 });
+  } catch {
+    // Cache is an optimization only; D1 remains authoritative if the free KV quota is exhausted.
+  }
+}
+
 function randomId(prefix) {
   return `${prefix}_${randomHex(8)}`;
 }
@@ -118,7 +127,10 @@ async function handleLookup(request, env, url) {
   if (!norm) return jsonResponse({ error: 'رقم هاتف غير صالح' }, 400);
 
   const phone = norm.phone;
-  const cacheKey = `lookup:${phone}`;
+  const cacheVersion = env.LOOKUP_CACHE
+    ? ((await env.LOOKUP_CACHE.get('directory:version')) || 'seed-v1')
+    : 'no-cache';
+  const cacheKey = `lookup:${cacheVersion}:${phone}`;
 
   // Record lookup event (respecting Ghost Mode!)
   if (viewerRaw) {
@@ -193,7 +205,11 @@ async function handleLookup(request, env, url) {
   };
 
   if (env.LOOKUP_CACHE && result.found) {
-    await env.LOOKUP_CACHE.put(cacheKey, JSON.stringify(result), { expirationTtl: 900 });
+    try {
+      await env.LOOKUP_CACHE.put(cacheKey, JSON.stringify(result), { expirationTtl: 900 });
+    } catch {
+      // Never fail caller lookup because the optional free-tier cache is full.
+    }
   }
 
   return jsonResponse(result);
@@ -306,7 +322,7 @@ async function handleReportOrTag(request, env) {
       .run();
   }
 
-  if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${phone}`);
+  await bumpDirectoryCacheVersion(env);
   return jsonResponse({ ok: true, phone, tag_saved: tagSaved });
 }
 
@@ -337,6 +353,7 @@ async function handleCommunitySync(request, env) {
     accepted += 1;
   }
 
+  if (accepted > 0) await bumpDirectoryCacheVersion(env);
   return jsonResponse({ ok: true, accepted, filtered_out: filteredOut });
 }
 
@@ -386,7 +403,7 @@ async function handleProfileUpdate(request, env) {
     )
     .run();
 
-  if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${phone}`);
+  await bumpDirectoryCacheVersion(env);
   return jsonResponse({ ok: true, phone });
 }
 
@@ -405,7 +422,7 @@ async function handleUnlist(request, env) {
   )
     .bind(norm.phone, norm.country, now)
     .run();
-  if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${norm.phone}`);
+  await bumpDirectoryCacheVersion(env);
   return jsonResponse({ ok: true, phone: norm.phone, unlisted: true });
 }
 
@@ -547,7 +564,7 @@ async function handleAdminDatasetUpload(request, env) {
       r.address || '', r.website || '', r.email || '', r.verified ? 1 : 0,
       r.trust_score ?? 0.7, r.spam_score ?? 0, datasetId, now
     ).run();
-    if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete('lookup:' + r.phone);
+    await bumpDirectoryCacheVersion(env);
   }
 
   await env.DB.prepare(
@@ -561,6 +578,7 @@ async function handleAdminDatasetUpload(request, env) {
   ).run();
 
   const snapshot = await publishCurrentDirectorySnapshot(env, datasetId, input.name);
+  await bumpDirectoryCacheVersion(env);
   await env.DB.prepare(
     'INSERT INTO admin_audit_logs (action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?)'
   ).bind('dataset.publish', 'dataset', datasetId, JSON.stringify({
@@ -628,10 +646,11 @@ async function handleAdminDeleteDataset(request, env, datasetId) {
       ).run();
       restored++;
     }
-    if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete('lookup:' + item.phone);
+    await bumpDirectoryCacheVersion(env);
   }
   await env.DB.prepare("UPDATE datasets SET status = 'rolled_back' WHERE id = ?").bind(datasetId).run();
   const snapshot = await publishCurrentDirectorySnapshot(env, datasetId, 'Directory after rollback');
+  await bumpDirectoryCacheVersion(env);
   await env.DB.prepare(
     'INSERT INTO admin_audit_logs (action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?)'
   ).bind('dataset.rollback', 'dataset', datasetId, JSON.stringify({ restored, removed, skipped, snapshot_count: snapshot.count }), nowSec()).run();
@@ -1124,7 +1143,7 @@ async function handleAdminReviewSubmission(request, env) {
         `UPDATE phone_records SET category = 'personal', spam_score = 0, report_count = 0, name_ar = CASE WHEN ? != '' THEN ? ELSE name_ar END, updated_at = ? WHERE phone = ?`
       ).bind(sub.name_ar || '', sub.name_ar || '', now, sub.phone).run();
     }
-    if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${sub.phone}`);
+    await bumpDirectoryCacheVersion(env);
   }
 
   return jsonResponse({ ok: true, submission_id: id, decision });
