@@ -1047,22 +1047,61 @@ public class MainActivity extends Activity {
         });
         dbCard.addView(runFilterBtn);
 
-        Button syncDeltaBtn = UiFactory.button(this, "☁️ مزامنة حزمة التحديث الأوفلاين من Cloudflare R2", UiFactory.COLOR_BLUE, Color.parseColor("#04120C"));
+        Button syncDeltaBtn = UiFactory.button(this, "☁️ مزامنة قاعدة الأرقام على دفعات أوفلاين", UiFactory.COLOR_BLUE, Color.parseColor("#04120C"));
         syncDeltaBtn.setOnClickListener(v -> {
             CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
             if (!api.isConfigured()) {
                 Toast.makeText(this, "أدخل رابط Cloudflare API بالأسفل أولاً", Toast.LENGTH_SHORT).show();
                 return;
             }
+            syncDeltaBtn.setEnabled(false);
+            syncDeltaBtn.setText("⏳ جاري تنزيل صفحات قاعدة الأرقام...");
             bg.execute(() -> {
                 try {
-                    JSONObject pack = api.fetchDeltaSyncPack();
-                    LocalDatasetFilterAi.FilterReport rep = LocalDatasetFilterAi.filterRawContent(
-                            pack.toString(), "EG", "cloudflare_delta");
-                    int saved = db.upsertFilteredRecords(rep.records);
-                    mainHandler.post(() -> filterStatsTv.setText("☁️ تمت مزامنة " + saved + " رقم من Cloudflare R2 للذاكرة الأوفلاين!"));
+                    JSONObject manifest = api.fetchDeltaSyncManifest();
+                    if (manifest.has("manifest") && manifest.optBoolean("manifest", false)) {
+                        String snapshotId = manifest.getString("snapshot_id");
+                        int pageCount = manifest.optInt("page_count", 0);
+                        int expectedCount = manifest.optInt("count", 0);
+                        int totalSaved = 0;
+                        for (int pageIndex = 0; pageIndex < pageCount; pageIndex++) {
+                            JSONObject page = api.fetchDeltaSyncPage(snapshotId, pageIndex);
+                            if (page.has("error")) {
+                                throw new IllegalStateException(page.optString("error", "تعذر تنزيل صفحة البيانات"));
+                            }
+                            LocalDatasetFilterAi.FilterReport rep = LocalDatasetFilterAi.filterRawContent(
+                                    page.toString(), "EG", "cloudflare_delta");
+                            totalSaved += db.upsertFilteredRecords(rep.records);
+                            final int completed = pageIndex + 1;
+                            final int savedSoFar = totalSaved;
+                            mainHandler.post(() -> filterStatsTv.setText(
+                                    "☁️ تنزيل ومراجعة البيانات محلياً: " + completed + "/" + pageCount
+                                            + " صفحة — تم حفظ " + savedSoFar + " رقم."));
+                        }
+                        mainHandler.post(() -> filterStatsTv.setText(
+                                "✅ اكتملت المزامنة المجزأة: " + totalSaved + " رقم محفوظ أو محدث من أصل "
+                                        + expectedCount + " سجل.\nالنسخة: " + snapshotId
+                                        + " — يمكنك الآن استخدام الدليل دون إنترنت."));
+                    } else {
+                        // Backward compatibility with an older Worker that has no paged manifest.
+                        JSONObject legacyPack = api.fetchDeltaSyncPack();
+                        if (legacyPack.has("error")) {
+                            throw new IllegalStateException(legacyPack.optString("error", "تعذر تنزيل قاعدة الأرقام"));
+                        }
+                        LocalDatasetFilterAi.FilterReport rep = LocalDatasetFilterAi.filterRawContent(
+                                legacyPack.toString(), "EG", "cloudflare_delta_legacy");
+                        int saved = db.upsertFilteredRecords(rep.records);
+                        mainHandler.post(() -> filterStatsTv.setText(
+                                "☁️ تمت المزامنة القديمة: " + saved + " رقم. حدّث الخادم لتفعيل المزامنة المجزأة."));
+                    }
                 } catch (Exception e) {
-                    mainHandler.post(() -> filterStatsTv.setText("خطأ في المزامنة: " + e.getMessage()));
+                    mainHandler.post(() -> filterStatsTv.setText("تعذر إكمال المزامنة: " + e.getMessage()
+                            + "\nيمكن إعادة المحاولة؛ الصفحات التي تم حفظها آمنة ولن تتكرر كسجلات."));
+                } finally {
+                    mainHandler.post(() -> {
+                        syncDeltaBtn.setEnabled(true);
+                        syncDeltaBtn.setText("☁️ مزامنة قاعدة الأرقام على دفعات أوفلاين");
+                    });
                 }
             });
         });
