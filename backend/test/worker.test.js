@@ -772,4 +772,37 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
     assert.equal(valid.data.apk_size_bytes, 6);
     assert.match(valid.data.apk_sha256, /^[a-f0-9]{64}$/);
   });
+
+  await t.test('14. Directory snapshot spans multiple immutable pages without truncation', async () => {
+    for (let i = 1; i <= 501; i++) {
+      await env.DB.prepare(
+        "INSERT OR REPLACE INTO phone_records (phone, country, name_ar, category, dataset_id, updated_at) VALUES (?, 'EG', ?, 'business', 'pagination_fixture', ?)"
+      ).bind('ZZ' + String(i).padStart(8, '0'), 'سجل اختبار ' + i, Math.floor(Date.now() / 1000)).run();
+    }
+
+    const rebuilt = await req(env, '/api/v1/admin/datasets/rebuild-snapshot', {
+      method: 'POST',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: '{}',
+    });
+    assert.equal(rebuilt.status, 200);
+    assert.equal(rebuilt.data.snapshot.published, true);
+    assert.ok(rebuilt.data.snapshot.count >= 501);
+    assert.equal(rebuilt.data.snapshot.page_size, 500);
+    assert.equal(rebuilt.data.snapshot.page_count, Math.ceil(rebuilt.data.snapshot.count / 500));
+
+    const manifest = await req(env, '/api/v1/sync/delta?manifest=1');
+    assert.equal(manifest.status, 200);
+    assert.equal(manifest.data.count, rebuilt.data.snapshot.count);
+    assert.equal(manifest.data.page_count, rebuilt.data.snapshot.page_count);
+
+    const first = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=0');
+    assert.equal(first.status, 200);
+    assert.equal(first.data.records.length, 500);
+
+    const second = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=1');
+    assert.equal(second.status, 200);
+    assert.equal(first.data.records.length + second.data.records.length, manifest.data.count);
+    assert.equal(second.data.page_index, 1);
+  });
 });
