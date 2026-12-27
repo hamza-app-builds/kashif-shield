@@ -130,14 +130,14 @@ async function authenticateViaOtp(env, phone, deviceId) {
   return otpVerify.data;
 }
 
-test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & API Suite', async (t) => {
+test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.9.0 Security & API Suite', async (t) => {
   const env = createEnv();
 
-  await t.test('1. Health endpoint reports v2.8.0 cleanly', async () => {
+  await t.test('1. Health endpoint reports v2.9.0 cleanly', async () => {
     const { status, data } = await req(env, '/api/v1/health');
     assert.equal(status, 200);
     assert.equal(data.status, 'ok');
-    assert.equal(data.version, '2.8.0');
+    assert.equal(data.version, '2.9.0');
   });
 
   await t.test('2. SECURITY: Registration without OTP is strictly REJECTED (403) & prod never leaks OTP', async () => {
