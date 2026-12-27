@@ -297,8 +297,7 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
     assert.equal(page.data.records.length, 3);
 
     const stalePage = await req(env, '/api/v1/sync/delta?snapshot_id=stale-snapshot&page=0');
-    assert.equal(stalePage.status, 409);
-    assert.equal(stalePage.data.code, 'SNAPSHOT_EXPIRED');
+    assert.equal(stalePage.status, 404);
 
     const invalidPage = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=9');
     assert.equal(invalidPage.status, 400);
@@ -804,5 +803,16 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
     assert.equal(second.status, 200);
     assert.equal(first.data.records.length + second.data.records.length, manifest.data.count);
     assert.equal(second.data.page_index, 1);
+
+    const rebuiltAgain = await req(env, '/api/v1/admin/datasets/rebuild-snapshot', {
+      method: 'POST',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: '{}',
+    });
+    assert.equal(rebuiltAgain.status, 200);
+    assert.notEqual(rebuiltAgain.data.snapshot.snapshot_id, manifest.data.snapshot_id);
+    const oldSnapshotPage = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=1');
+    assert.equal(oldSnapshotPage.status, 200, 'in-flight clients can finish reading their immutable snapshot');
+
   });
 });
