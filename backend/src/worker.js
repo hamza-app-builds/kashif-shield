@@ -991,6 +991,13 @@ async function handleAdminPublishApp(request, env) {
   if (!slug || !b.name_ar || !b.latest_version) {
     return jsonResponse({ error: 'الحقول الأساسية مطلوبة (slug, name_ar, latest_version)' }, 400);
   }
+  const requestedApkKey = String(b.apk_r2_key || '').trim();
+  const requestedSha = String(b.apk_sha256 || '').trim();
+  const requestedSize = parseInt(b.apk_size_bytes || '0', 10);
+  if (requestedApkKey && (!/^[a-zA-Z0-9/_-]+\.apk$/.test(requestedApkKey)
+      || !/^[a-f0-9]{64}$/i.test(requestedSha) || requestedSize <= 0)) {
+    return jsonResponse({ error: 'لا يمكن نشر APK دون مسار R2 صالح وبصمة SHA-256 وحجم صحيح.' }, 400);
+  }
   await env.DB.prepare(
     `INSERT INTO store_apps
      (slug, name_ar, name_en, tagline_ar, description_ar, category, latest_version, version_code, apk_r2_key, apk_download_url, apk_sha256, apk_size_bytes, virustotal_url, changelog_ar, updated_at)
