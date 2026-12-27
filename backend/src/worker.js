@@ -412,107 +412,149 @@ async function handleUnlist(request, env) {
 /**
  * Admin External Database Upload + Autonomous AI Filter + Automatic Global Sync (D1 + R2 Delta Pack)
  */
+function readAdminDatasetRows(body, env) {
+  const format = String(body.format || 'json').toLowerCase();
+  const defaultCountry = String(body.default_country || env.DEFAULT_COUNTRY || 'EG').toUpperCase();
+  let rawRows = [];
+  if (Array.isArray(body.records)) {
+    rawRows = body.records;
+  } else if (format === 'csv') {
+    rawRows = parseDelimitedText(body.content || '', ',');
+  } else if (format === 'tsv') {
+    rawRows = parseDelimitedText(body.content || '', '\\t');
+  } else if (format === 'json') {
+    const parsed = safeJsonParse(body.content || '[]', []);
+    rawRows = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.records) ? parsed.records : []);
+  }
+  if (!['csv', 'tsv', 'json'].includes(format)) {
+    return { error: 'الصيغ المدعومة هي CSV وTSV وJSON فقط بعد استخراج جداول SQLite إلى سجلات.' };
+  }
+  if (!Array.isArray(rawRows) || rawRows.length === 0) return { error: 'لا توجد سجلات صالحة داخل الملف المرفوع' };
+  if (rawRows.length > 20000) return { error: 'الحد الأقصى 20,000 سجل في الدفعة الواحدة؛ قسّم القاعدة إلى دفعات.' };
+  if (JSON.stringify(rawRows).length > 5_000_000) return { error: 'حجم البيانات بعد التحويل أكبر من 5 ميجابايت؛ قسّم القاعدة.' };
+  const name = cleanDisplayName(body.name || '');
+  const source = String(body.source || '').trim().slice(0, 500);
+  const license = String(body.license || '').trim().slice(0, 300);
+  if (!name || !source || !license) return { error: 'اسم القاعدة والمصدر والترخيص حقول إلزامية.' };
+  return { rawRows, format, defaultCountry, name, source, license };
+}
+
+async function publishCurrentDirectorySnapshot(env, datasetId, datasetName) {
+  if (!env.ASSETS_BUCKET) return { published: false, count: 0 };
+  const result = await env.DB.prepare(
+    `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, report_count, updated_at
+     FROM phone_records WHERE unlisted = 0 ORDER BY phone LIMIT 10000`
+  ).all();
+  const records = result.results || [];
+  const pack = {
+    dataset_id: datasetId || 'directory_snapshot',
+    name: datasetName || 'Kashif Shield Global Directory',
+    generated_at: nowSec(),
+    count: records.length,
+    records,
+    snapshot: true,
+    truncated_at_10000: records.length === 10000,
+  };
+  const body = JSON.stringify(pack);
+  await env.ASSETS_BUCKET.put('delta-packs/snapshot.json', body, { httpMetadata: { contentType: 'application/json' } });
+  await env.ASSETS_BUCKET.put('delta-packs/latest.json', body, { httpMetadata: { contentType: 'application/json' } });
+  return { published: true, count: records.length, truncated: pack.truncated_at_10000 };
+}
+
+async function handleAdminDatasetPreview(request, env) {
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  let body;
+  try { body = await request.json(); } catch { return jsonResponse({ error: 'صيغة الطلب JSON غير صحيحة' }, 400); }
+  const input = readAdminDatasetRows(body, env);
+  if (input.error) return jsonResponse({ error: input.error }, 400);
+  const datasetId = 'preview';
+  const { records, stats } = runAutonomousAiDatasetFilter(input.rawRows, {
+    defaultCountry: input.defaultCountry,
+    datasetId,
+  });
+  return jsonResponse({
+    ok: true,
+    name: input.name,
+    source: input.source,
+    license: input.license,
+    stats,
+    sample: records.slice(0, 20),
+    checksum: await sha256Hex(JSON.stringify(records)),
+    publishable: records.length > 0,
+  });
+}
+
 async function handleAdminDatasetUpload(request, env) {
   const adminErr = requireAdminError(request, env);
   if (adminErr) return adminErr;
+  let body;
+  try { body = await request.json(); } catch { return jsonResponse({ error: 'صيغة الطلب JSON غير صحيحة' }, 400); }
+  const input = readAdminDatasetRows(body, env);
+  if (input.error) return jsonResponse({ error: input.error }, 400);
 
-  const body = await request.json();
-  const datasetName = cleanDisplayName(body.name || 'External Dataset');
-  const format = String(body.format || 'json').toLowerCase();
-  const defaultCountry = body.default_country || env.DEFAULT_COUNTRY || 'EG';
   const datasetId = randomId('ds');
-
-  let rawRows = [];
-  if (format === 'csv') {
-    rawRows = parseDelimitedText(body.content || '', ',');
-  } else if (format === 'tsv') {
-    rawRows = parseDelimitedText(body.content || '', '\t');
-  } else {
-    rawRows = Array.isArray(body.records)
-      ? body.records
-      : safeJsonParse(body.content || '[]', []);
-  }
-
-  if (!Array.isArray(rawRows) || rawRows.length === 0) {
-    return jsonResponse({ error: 'لا توجد سجلات صالحة داخل الملف المرفوع' }, 400);
-  }
-
-  const { records, stats } = runAutonomousAiDatasetFilter(rawRows, {
-    defaultCountry,
+  const { records, stats } = runAutonomousAiDatasetFilter(input.rawRows, {
+    defaultCountry: input.defaultCountry,
     datasetId,
   });
+  if (!records.length) return jsonResponse({ error: 'لم ينتج الفلتر أي سجل صالح؛ لم يتم النشر.' }, 422);
 
-  // Upsert filtered clean records into D1
+  const checksum = await sha256Hex(JSON.stringify(records));
+  const now = nowSec();
   for (const r of records) {
+    const previous = await env.DB.prepare('SELECT * FROM phone_records WHERE phone = ?').bind(r.phone).first();
+    await env.DB.prepare(
+      'INSERT INTO dataset_record_history (dataset_id, phone, previous_json) VALUES (?, ?, ?)'
+    ).bind(datasetId, r.phone, previous ? JSON.stringify(previous) : null).run();
+
     await env.DB.prepare(
       `INSERT INTO phone_records
        (phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, dataset_id, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(phone) DO UPDATE SET
          name_ar = CASE WHEN phone_records.verified = 1 AND excluded.verified = 0 THEN phone_records.name_ar ELSE excluded.name_ar END,
-         name_en = excluded.name_en,
+         name_en = CASE WHEN excluded.name_en = '' THEN phone_records.name_en ELSE excluded.name_en END,
          category = excluded.category,
-         carrier = excluded.carrier,
-         city = excluded.city,
-         address = excluded.address,
-         website = excluded.website,
-         email = excluded.email,
+         carrier = CASE WHEN excluded.carrier = '' THEN phone_records.carrier ELSE excluded.carrier END,
+         city = CASE WHEN excluded.city = '' THEN phone_records.city ELSE excluded.city END,
+         address = CASE WHEN excluded.address = '' THEN phone_records.address ELSE excluded.address END,
+         website = CASE WHEN excluded.website = '' THEN phone_records.website ELSE excluded.website END,
+         email = CASE WHEN excluded.email = '' THEN phone_records.email ELSE excluded.email END,
          verified = MAX(phone_records.verified, excluded.verified),
          trust_score = MAX(phone_records.trust_score, excluded.trust_score),
          spam_score = MAX(phone_records.spam_score, excluded.spam_score),
          dataset_id = excluded.dataset_id,
          updated_at = excluded.updated_at`
-    )
-      .bind(
-        r.phone, r.country, r.name_ar, r.name_en, r.category,
-        r.carrier, r.city, r.address, r.website, r.email,
-        r.verified, r.trust_score, r.spam_score, r.dataset_id, r.updated_at
-      )
-      .run();
-    if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${r.phone}`);
-  }
-
-  // Generate Offline Delta Sync Pack on Cloudflare R2 so Android apps sync automatically!
-  const deltaKey = `delta-packs/${datasetId}.json`;
-  const deltaPack = {
-    dataset_id: datasetId,
-    name: datasetName,
-    generated_at: nowSec(),
-    count: records.length,
-    records,
-  };
-  if (env.ASSETS_BUCKET) {
-    await env.ASSETS_BUCKET.put(deltaKey, JSON.stringify(deltaPack), {
-      httpMetadata: { contentType: 'application/json' },
-    });
-    await env.ASSETS_BUCKET.put('delta-packs/latest.json', JSON.stringify(deltaPack), {
-      httpMetadata: { contentType: 'application/json' },
-    });
+    ).bind(
+      r.phone, r.country, r.name_ar, r.name_en, r.category, r.carrier || '', r.city || '',
+      r.address || '', r.website || '', r.email || '', r.verified ? 1 : 0,
+      r.trust_score ?? 0.7, r.spam_score ?? 0, datasetId, now
+    ).run();
+    if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete('lookup:' + r.phone);
   }
 
   await env.DB.prepare(
-    `INSERT INTO datasets (id, name, source_type, raw_count, clean_count, rejected_count, flagged_scam_count, r2_delta_key, status, uploaded_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`
-  )
-    .bind(
-      datasetId,
-      datasetName,
-      format,
-      stats.rawCount,
-      stats.cleanCount,
-      stats.rejectedInvalidPhone + stats.rejectedJunkOrProfane,
-      stats.flaggedScamCount,
-      deltaKey,
-      nowSec()
-    )
-    .run();
+    `INSERT INTO datasets
+     (id, name, source_type, raw_count, clean_count, rejected_count, flagged_scam_count, r2_delta_key, status, uploaded_at, source, license, checksum, published_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`
+  ).bind(
+    datasetId, input.name, input.format, stats.rawCount, stats.cleanCount,
+    stats.rejectedInvalidPhone + stats.rejectedJunkOrProfane, stats.flaggedScamCount,
+    'delta-packs/snapshot.json', now, input.source, input.license, checksum, now
+  ).run();
+
+  const snapshot = await publishCurrentDirectorySnapshot(env, datasetId, input.name);
+  await env.DB.prepare(
+    'INSERT INTO admin_audit_logs (action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?)'
+  ).bind('dataset.publish', 'dataset', datasetId, JSON.stringify({
+    name: input.name, source: input.source, license: input.license,
+    count: records.length, checksum, snapshot_count: snapshot.count,
+  }), now).run();
 
   return jsonResponse({
-    ok: true,
-    dataset_id: datasetId,
-    name: datasetName,
-    r2_delta_key: deltaKey,
-    ai_filter_stats: stats,
+    ok: true, dataset_id: datasetId, name: input.name, checksum,
+    ai_filter_stats: stats, global_snapshot: snapshot,
   });
 }
 
@@ -525,12 +567,44 @@ async function handleAdminListDatasets(request, env) {
 }
 
 async function handleAdminDeleteDataset(request, env, datasetId) {
-  if (!isAdminAuthorized(request, env)) {
-    return jsonResponse({ error: 'غير مصرح' }, 401);
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  const dataset = await env.DB.prepare("SELECT id, name, status FROM datasets WHERE id = ?").bind(datasetId).first();
+  if (!dataset) return jsonResponse({ error: 'قاعدة البيانات غير موجودة' }, 404);
+  if (dataset.status === 'rolled_back') return jsonResponse({ ok: true, rolled_back: datasetId, already_rolled_back: true });
+
+  const history = await env.DB.prepare(
+    'SELECT phone, previous_json FROM dataset_record_history WHERE dataset_id = ?'
+  ).bind(datasetId).all();
+  let restored = 0, removed = 0, skipped = 0;
+  for (const item of history.results || []) {
+    const current = await env.DB.prepare('SELECT dataset_id FROM phone_records WHERE phone = ?').bind(item.phone).first();
+    if (!current || current.dataset_id !== datasetId) { skipped++; continue; }
+    if (!item.previous_json) {
+      await env.DB.prepare('DELETE FROM phone_records WHERE phone = ? AND dataset_id = ?').bind(item.phone, datasetId).run();
+      removed++;
+    } else {
+      const p = safeJsonParse(item.previous_json, null);
+      if (!p) { skipped++; continue; }
+      await env.DB.prepare(
+        `INSERT OR REPLACE INTO phone_records
+         (phone, country, name_ar, name_en, category, carrier, city, address, website, email, avatar_url, social_json, verified, trust_score, spam_score, report_count, unlisted, dataset_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        p.phone, p.country, p.name_ar, p.name_en, p.category, p.carrier, p.city, p.address,
+        p.website, p.email, p.avatar_url, p.social_json, p.verified, p.trust_score,
+        p.spam_score, p.report_count, p.unlisted, p.dataset_id, p.updated_at
+      ).run();
+      restored++;
+    }
+    if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete('lookup:' + item.phone);
   }
-  await env.DB.prepare(`DELETE FROM phone_records WHERE dataset_id = ?`).bind(datasetId).run();
-  await env.DB.prepare(`UPDATE datasets SET status = 'rolled_back' WHERE id = ?`).bind(datasetId).run();
-  return jsonResponse({ ok: true, rolled_back: datasetId });
+  await env.DB.prepare("UPDATE datasets SET status = 'rolled_back' WHERE id = ?").bind(datasetId).run();
+  const snapshot = await publishCurrentDirectorySnapshot(env, datasetId, 'Directory after rollback');
+  await env.DB.prepare(
+    'INSERT INTO admin_audit_logs (action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?)'
+  ).bind('dataset.rollback', 'dataset', datasetId, JSON.stringify({ restored, removed, skipped, snapshot_count: snapshot.count }), nowSec()).run();
+  return jsonResponse({ ok: true, rolled_back: datasetId, restored, removed, skipped, global_snapshot: snapshot });
 }
 
 async function handleSyncDelta(env) {
@@ -538,23 +612,22 @@ async function handleSyncDelta(env) {
     const obj = await env.ASSETS_BUCKET.get('delta-packs/latest.json');
     if (obj) {
       return new Response(obj.body, {
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, 'Cache-Control': 'public, max-age=300' },
       });
     }
   }
   const res = await env.DB.prepare(
-    `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, updated_at
-     FROM phone_records
-     WHERE unlisted = 0
-     ORDER BY updated_at DESC
-     LIMIT 2000`
+    `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, report_count, updated_at
+     FROM phone_records WHERE unlisted = 0 ORDER BY phone LIMIT 10000`
   ).all();
   return jsonResponse({
-    dataset_id: 'live_d1_sync',
+    dataset_id: 'live_d1_snapshot',
     generated_at: nowSec(),
     count: (res.results || []).length,
     records: res.results || [],
-  });
+    snapshot: true,
+    truncated_at_10000: (res.results || []).length === 10000,
+  }, 200, { 'Cache-Control': 'public, max-age=300' });
 }
 
 /**
@@ -1498,6 +1571,7 @@ export default {
       if (path === '/api/v1/disputes/appeal' && method === 'POST') return await handleDisputeAppeal(request, env);
 
       // Admin External Dataset Ingestion, Moderation Queue & Live Usage Analytics
+      if (path === '/api/v1/admin/datasets/preview' && method === 'POST') return await handleAdminDatasetPreview(request, env);
       if (path === '/api/v1/admin/datasets/upload' && method === 'POST') return await handleAdminDatasetUpload(request, env);
       if (path === '/api/v1/admin/datasets' && method === 'GET') return await handleAdminListDatasets(request, env);
       if (path.startsWith('/api/v1/admin/datasets/') && method === 'DELETE') {
