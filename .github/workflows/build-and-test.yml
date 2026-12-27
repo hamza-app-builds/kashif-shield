@@ -21,6 +21,8 @@ jobs:
         run: node --test test/worker.test.js
       - name: Check Storefront JS Syntax
         run: node --check storefront/public/app.js
+      - name: Check Admin Console JS Syntax
+        run: node --check storefront/public/admin.js
 
   harvest-and-build-apk:
     name: Android Security Audit, Open Data & Signed APK

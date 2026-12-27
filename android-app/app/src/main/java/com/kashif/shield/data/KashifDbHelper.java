@@ -27,7 +27,7 @@ import java.util.List;
 public class KashifDbHelper extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "kashif_shield_local.db";
-    private static final int DB_VERSION = 1;
+    private static final int DB_VERSION = 2;
     private static volatile KashifDbHelper instance;
     private final Context appContext;
 
@@ -121,6 +121,18 @@ public class KashifDbHelper extends SQLiteOpenHelper {
                 + "spam_score INTEGER DEFAULT 0,"
                 + "source TEXT DEFAULT 'local',"
                 + "updated_at INTEGER DEFAULT 0)");
+
+        // Server-owned directory snapshots are staged separately so failed syncs never replace good offline data.
+        String directoryTableSql = "CREATE TABLE IF NOT EXISTS cloud_directory_cache ("
+                + "phone TEXT PRIMARY KEY,country TEXT DEFAULT 'EG',name_ar TEXT DEFAULT '',"
+                + "name_en TEXT DEFAULT '',category TEXT DEFAULT 'personal',carrier TEXT DEFAULT '',"
+                + "city TEXT DEFAULT '',address TEXT DEFAULT '',website TEXT DEFAULT '',email TEXT DEFAULT '',"
+                + "verified INTEGER DEFAULT 0,trust_score REAL DEFAULT 0.7,spam_score INTEGER DEFAULT 0,"
+                + "source TEXT DEFAULT 'cloudflare_delta',updated_at INTEGER DEFAULT 0)";
+        db.execSQL(directoryTableSql);
+        db.execSQL(directoryTableSql.replace("cloud_directory_cache", "cloud_directory_staging"));
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_cloud_directory_name ON cloud_directory_cache(name_ar,name_en)");
+
 
         db.execSQL("CREATE TABLE IF NOT EXISTS call_notes ("
                 + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -257,9 +269,85 @@ public class KashifDbHelper extends SQLiteOpenHelper {
         return saved;
     }
 
+    /** Clears only the staging table; the last complete offline directory remains usable. */
+    public void beginCloudDirectorySync() {
+        getWritableDatabase().delete("cloud_directory_staging", null, null);
+    }
+
+    /** Writes one downloaded page into a private staging table. */
+    public int upsertCloudDirectoryStagingPage(List<LocalDatasetFilterAi.CleanCallerRecord> records) {
+        SQLiteDatabase db = getWritableDatabase();
+        int saved = 0;
+        db.beginTransaction();
+        try {
+            for (LocalDatasetFilterAi.CleanCallerRecord r : records) {
+                ContentValues cv = new ContentValues();
+                cv.put("phone", r.phone);
+                cv.put("country", r.country);
+                cv.put("name_ar", r.nameAr);
+                cv.put("name_en", r.nameEn);
+                cv.put("category", r.category);
+                cv.put("carrier", r.carrier);
+                cv.put("city", r.city);
+                cv.put("address", r.address);
+                cv.put("website", r.website);
+                cv.put("email", r.email);
+                cv.put("verified", r.verified ? 1 : 0);
+                cv.put("trust_score", r.trustScore);
+                cv.put("spam_score", r.spamScore);
+                cv.put("source", "cloudflare_delta");
+                cv.put("updated_at", r.updatedAt);
+                db.insertWithOnConflict("cloud_directory_staging", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                saved++;
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return saved;
+    }
+
+    /** Atomically swaps the completed server snapshot into the live offline directory. */
+    public void commitCloudDirectorySnapshot() {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete("cloud_directory_cache", null, null);
+            db.execSQL("INSERT INTO cloud_directory_cache SELECT * FROM cloud_directory_staging");
+            db.delete("cloud_directory_staging", null, null);
+            // Remove remote records cached by app versions before the staging/live split was introduced.
+            db.delete("callers_cache", "source LIKE ?", new String[]{"cloudflare_delta%"});
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     public int getTotalCachedCallersCount() {
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM callers_cache", null)) {
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM (SELECT phone FROM callers_cache UNION SELECT phone FROM cloud_directory_cache)", null)) {
             return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
+    private boolean fillCallerInfoFromTable(SQLiteDatabase db, String table, String norm, CallerInfo info) {
+        try (Cursor c = db.rawQuery(
+                "SELECT name_ar,name_en,category,carrier,city,address,website,email,verified,spam_score,source FROM "
+                        + table + " WHERE phone = ?",
+                new String[]{norm})) {
+            if (!c.moveToFirst()) return false;
+            info.nameAr = c.getString(0);
+            info.nameEn = c.getString(1);
+            info.category = c.getString(2);
+            if (c.getString(3) != null && !c.getString(3).isEmpty()) info.carrier = c.getString(3);
+            if (c.getString(4) != null && !c.getString(4).isEmpty()) info.city = c.getString(4);
+            info.address = c.getString(5);
+            info.website = c.getString(6);
+            info.email = c.getString(7);
+            info.verified = c.getInt(8) == 1;
+            info.spamScore = c.getInt(9);
+            info.source = c.getString(10);
+            return true;
         }
     }
 
@@ -272,26 +360,14 @@ public class KashifDbHelper extends SQLiteOpenHelper {
         info.city = LocalDatasetFilterAi.inferCity(norm, "");
         info.category = "personal";
 
-        try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT name_ar,name_en,category,carrier,city,address,website,email,verified,spam_score,source FROM callers_cache WHERE phone = ?",
-                new String[]{norm})) {
-            if (c.moveToFirst()) {
-                info.nameAr = c.getString(0);
-                info.nameEn = c.getString(1);
-                info.category = c.getString(2);
-                if (c.getString(3) != null && !c.getString(3).isEmpty()) info.carrier = c.getString(3);
-                if (c.getString(4) != null && !c.getString(4).isEmpty()) info.city = c.getString(4);
-                info.address = c.getString(5);
-                info.website = c.getString(6);
-                info.email = c.getString(7);
-                info.verified = c.getInt(8) == 1;
-                info.spamScore = c.getInt(9);
-                info.source = c.getString(10);
-            }
+        SQLiteDatabase db = getReadableDatabase();
+        // The last fully published server directory takes precedence over the bundled/local cache.
+        if (!fillCallerInfoFromTable(db, "cloud_directory_cache", norm, info)) {
+            fillCallerInfoFromTable(db, "callers_cache", norm, info);
         }
 
         // Attach notes count + latest AI summary preview for the incoming call overlay!
-        try (Cursor nc = getReadableDatabase().rawQuery(
+        try (Cursor nc = db.rawQuery(
                 "SELECT summary_text FROM call_notes WHERE phone = ? ORDER BY created_at DESC",
                 new String[]{norm})) {
             info.notesCount = nc.getCount();
@@ -305,11 +381,15 @@ public class KashifDbHelper extends SQLiteOpenHelper {
     public List<CallerInfo> searchCallers(String query, int limit) {
         List<CallerInfo> out = new ArrayList<>();
         String like = "%" + (query == null ? "" : query.trim()) + "%";
+        String sql = "SELECT phone,name_ar,name_en,category,carrier,city,verified,spam_score,source FROM cloud_directory_cache "
+                + "WHERE phone LIKE ? OR name_ar LIKE ? OR name_en LIKE ? "
+                + "UNION ALL "
+                + "SELECT phone,name_ar,name_en,category,carrier,city,verified,spam_score,source FROM callers_cache "
+                + "WHERE (phone LIKE ? OR name_ar LIKE ? OR name_en LIKE ?) "
+                + "AND phone NOT IN (SELECT phone FROM cloud_directory_cache) "
+                + "ORDER BY verified DESC, spam_score DESC LIMIT " + Math.max(1, Math.min(limit, 500));
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT phone,name_ar,name_en,category,carrier,city,verified,spam_score,source FROM callers_cache "
-                        + "WHERE phone LIKE ? OR name_ar LIKE ? OR name_en LIKE ? "
-                        + "ORDER BY verified DESC, spam_score DESC LIMIT " + limit,
-                new String[]{like, like, like})) {
+                sql, new String[]{like, like, like, like, like, like})) {
             while (c.moveToNext()) {
                 CallerInfo ci = new CallerInfo();
                 ci.phone = c.getString(0);

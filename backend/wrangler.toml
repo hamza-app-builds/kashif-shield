@@ -2,7 +2,7 @@ name = "kashif-shield-api"
 main = "src/worker.js"
 compatibility_date = "2025-11-01"
 
-# Free Tier Cloudflare D1 Database (5 GB free, 5M reads/day)
+# Cloudflare D1 Free: 500 MB per database, 5 GB account storage, 5M rows read/day, 100k rows written/day; 1,000 queries per Worker invocation (batch counts as one).
 # Create with: npx wrangler d1 create kashif-shield-db
 [[d1_databases]]
 binding = "DB"

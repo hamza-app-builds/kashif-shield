@@ -26,5 +26,5 @@ jobs:
             echo "ℹ️ CLOUDFLARE_API_TOKEN is not set yet in GitHub Repo Secrets — skipping auto-deploy cleanly."
             exit 0
           fi
-          (cd backend && npx wrangler deploy)
+          (cd backend && npx wrangler d1 migrations apply kashif-shield-db --remote && npx wrangler deploy)
           npx wrangler pages deploy storefront/public --project-name=kashif-shield-store

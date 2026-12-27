@@ -29,7 +29,7 @@ import { handleTelegramWebhook } from './lib/telegramBot.js';
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-App-Slug, X-App-Version',
 };
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
@@ -45,6 +45,15 @@ function jsonResponse(data, status = 200, extraHeaders = {}) {
 
 function nowSec() {
   return Math.floor(Date.now() / 1000);
+}
+
+async function bumpDirectoryCacheVersion(env) {
+  if (!env.LOOKUP_CACHE) return;
+  try {
+    await env.LOOKUP_CACHE.put('directory:version', randomId('dv'), { expirationTtl: 86400 });
+  } catch {
+    // Cache is an optimization only; D1 remains authoritative if the free KV quota is exhausted.
+  }
 }
 
 function randomId(prefix) {
@@ -118,7 +127,10 @@ async function handleLookup(request, env, url) {
   if (!norm) return jsonResponse({ error: 'رقم هاتف غير صالح' }, 400);
 
   const phone = norm.phone;
-  const cacheKey = `lookup:${phone}`;
+  const cacheVersion = env.LOOKUP_CACHE
+    ? ((await env.LOOKUP_CACHE.get('directory:version')) || 'seed-v1')
+    : 'no-cache';
+  const cacheKey = `lookup:${cacheVersion}:${phone}`;
 
   // Record lookup event (respecting Ghost Mode!)
   if (viewerRaw) {
@@ -193,7 +205,11 @@ async function handleLookup(request, env, url) {
   };
 
   if (env.LOOKUP_CACHE && result.found) {
-    await env.LOOKUP_CACHE.put(cacheKey, JSON.stringify(result), { expirationTtl: 900 });
+    try {
+      await env.LOOKUP_CACHE.put(cacheKey, JSON.stringify(result), { expirationTtl: 900 });
+    } catch {
+      // Never fail caller lookup because the optional free-tier cache is full.
+    }
   }
 
   return jsonResponse(result);
@@ -306,7 +322,7 @@ async function handleReportOrTag(request, env) {
       .run();
   }
 
-  if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${phone}`);
+  await bumpDirectoryCacheVersion(env);
   return jsonResponse({ ok: true, phone, tag_saved: tagSaved });
 }
 
@@ -337,6 +353,7 @@ async function handleCommunitySync(request, env) {
     accepted += 1;
   }
 
+  if (accepted > 0) await bumpDirectoryCacheVersion(env);
   return jsonResponse({ ok: true, accepted, filtered_out: filteredOut });
 }
 
@@ -386,7 +403,7 @@ async function handleProfileUpdate(request, env) {
     )
     .run();
 
-  if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${phone}`);
+  await bumpDirectoryCacheVersion(env);
   return jsonResponse({ ok: true, phone });
 }
 
@@ -405,115 +422,350 @@ async function handleUnlist(request, env) {
   )
     .bind(norm.phone, norm.country, now)
     .run();
-  if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${norm.phone}`);
+  await bumpDirectoryCacheVersion(env);
   return jsonResponse({ ok: true, phone: norm.phone, unlisted: true });
 }
 
 /**
  * Admin External Database Upload + Autonomous AI Filter + Automatic Global Sync (D1 + R2 Delta Pack)
  */
+function readAdminDatasetRows(body, env) {
+  const format = String(body.format || 'json').toLowerCase();
+  const defaultCountry = String(body.default_country || env.DEFAULT_COUNTRY || 'EG').toUpperCase();
+  let rawRows = [];
+  if (Array.isArray(body.records)) {
+    rawRows = body.records;
+  } else if (format === 'csv') {
+    rawRows = parseDelimitedText(body.content || '', ',');
+  } else if (format === 'tsv') {
+    rawRows = parseDelimitedText(body.content || '', '\\t');
+  } else if (format === 'json') {
+    const parsed = safeJsonParse(body.content || '[]', []);
+    rawRows = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.records) ? parsed.records : []);
+  }
+  if (!['csv', 'tsv', 'json'].includes(format)) {
+    return { error: 'الصيغ المدعومة هي CSV وTSV وJSON فقط بعد استخراج جداول SQLite إلى سجلات.' };
+  }
+  if (!Array.isArray(rawRows) || rawRows.length === 0) return { error: 'لا توجد سجلات صالحة داخل الملف المرفوع' };
+  if (rawRows.length > 2000) return { error: 'الحد الأقصى 2,000 سجل في الدفعة الواحدة؛ قسّم القاعدة إلى دفعات أصغر.' };
+  if (JSON.stringify(rawRows).length > 5_000_000) return { error: 'حجم البيانات بعد التحويل أكبر من 5 ميجابايت؛ قسّم القاعدة.' };
+  const name = cleanDisplayName(body.name || '');
+  const source = String(body.source || '').trim().slice(0, 500);
+  const license = String(body.license || '').trim().slice(0, 300);
+  if (!name || !source || !license) return { error: 'اسم القاعدة والمصدر والترخيص حقول إلزامية.' };
+  return { rawRows, format, defaultCountry, name, source, license };
+}
+
+async function publishCurrentDirectorySnapshot(env, datasetId, datasetName) {
+  if (!env.ASSETS_BUCKET) return { published: false, building: false, count: 0, reason: 'R2 unavailable' };
+  const totalRow = await env.DB.prepare(
+    'SELECT COUNT(*) AS total FROM phone_records WHERE unlisted = 0'
+  ).first();
+  const total = Number(totalRow?.total) || 0;
+  const maxRecords = 100000;
+  const pageSize = 2000;
+  if (total > maxRecords) {
+    return { published: false, building: false, count: total, limit: maxRecords, reason: 'directory exceeds paged snapshot safety limit' };
+  }
+
+  const snapshotId = randomId('snap');
+  const state = {
+    snapshot_id: snapshotId,
+    dataset_id: datasetId || 'directory_snapshot',
+    name: datasetName || 'Kashif Shield Global Directory',
+    created_at: nowSec(),
+    count: total,
+    page_size: pageSize,
+    page_count: Math.ceil(total / pageSize),
+    next_page: 0,
+    cursor: '',
+    written: 0,
+    building: true,
+    published: false,
+  };
+  await env.ASSETS_BUCKET.put(`delta-packs/${snapshotId}/build-state.json`, JSON.stringify(state), {
+    httpMetadata: { contentType: 'application/json', cacheControl: 'no-store' }
+  });
+
+  if (state.page_count === 0) {
+    const manifest = {
+      manifest: true, snapshot: true, snapshot_id: snapshotId,
+      generated_at: nowSec(), count: 0, page_size: pageSize, page_count: 0,
+      pages_key_prefix: `delta-packs/${snapshotId}/`,
+    };
+    const body = JSON.stringify(manifest);
+    await env.ASSETS_BUCKET.put(`delta-packs/${snapshotId}/manifest.json`, body);
+    await env.ASSETS_BUCKET.put('delta-packs/latest-manifest.json', body);
+    const legacy = { dataset_id: state.dataset_id, name: state.name, generated_at: manifest.generated_at,
+      count: 0, records: [], snapshot: true, truncated_at_10000: false, manifest_available: true };
+    await env.ASSETS_BUCKET.put('delta-packs/latest.json', JSON.stringify(legacy));
+    await env.ASSETS_BUCKET.put('delta-packs/snapshot.json', JSON.stringify(legacy));
+    state.building = false;
+    state.published = true;
+    state.completed_at = nowSec();
+    await env.ASSETS_BUCKET.put(`delta-packs/${snapshotId}/build-state.json`, JSON.stringify(state));
+  }
+  return state;
+}
+
+async function advanceDirectorySnapshotBuild(env, snapshotId) {
+  if (!env.ASSETS_BUCKET) return { error: 'R2 غير مربوط بالخادم' };
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(snapshotId || '')) return { error: 'معرّف لقطة غير صالح' };
+  const stateKey = `delta-packs/${snapshotId}/build-state.json`;
+  const stateObj = await env.ASSETS_BUCKET.get(stateKey);
+  if (!stateObj) return { error: 'مهمة بناء اللقطة غير موجودة' };
+  const state = safeJsonParse(await new Response(stateObj.body).text(), null);
+  if (!state || state.snapshot_id !== snapshotId) return { error: 'حالة بناء اللقطة غير صالحة' };
+  if (state.published) return state;
+  if (!state.building) return { error: state.error || 'مهمة بناء اللقطة متوقفة' };
+
+  const result = await env.DB.prepare(
+    `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, report_count, updated_at
+     FROM phone_records
+     WHERE unlisted = 0 AND phone > ?
+     ORDER BY phone
+     LIMIT ?`
+  ).bind(state.cursor || '', state.page_size).all();
+  const records = result.results || [];
+  if (!records.length) {
+    state.building = false;
+    state.error = 'تغير عدد السجلات أثناء بناء اللقطة؛ لم يتم نشر نسخة غير مكتملة. ابدأ إعادة البناء.';
+    await env.ASSETS_BUCKET.put(stateKey, JSON.stringify(state));
+    return { error: state.error, state };
+  }
+
+  const pageIndex = state.next_page;
+  const pagePack = {
+    snapshot_id: snapshotId,
+    page_index: pageIndex,
+    page_count: state.page_count,
+    generated_at: state.created_at,
+    count: records.length,
+    records,
+    snapshot: true,
+  };
+  await env.ASSETS_BUCKET.put(
+    `delta-packs/${snapshotId}/page-${String(pageIndex).padStart(5, '0')}.json`,
+    JSON.stringify(pagePack),
+    { httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=31536000, immutable' } }
+  );
+  state.cursor = String(records[records.length - 1].phone || '');
+  state.next_page++;
+  state.written += records.length;
+
+  if (state.next_page >= state.page_count) {
+    const currentTotalRow = await env.DB.prepare(
+      'SELECT COUNT(*) AS total FROM phone_records WHERE unlisted = 0'
+    ).first();
+    const currentTotal = Number(currentTotalRow?.total) || 0;
+    if (state.written !== state.count || currentTotal !== state.count) {
+      state.building = false;
+      state.error = 'تغير الدليل أثناء بناء اللقطة؛ لم يتم نشر نسخة غير متطابقة. أعد بناء اللقطة.';
+      await env.ASSETS_BUCKET.put(stateKey, JSON.stringify(state));
+      return { error: state.error, state };
+    }
+
+    const manifest = {
+      manifest: true, snapshot: true, snapshot_id: snapshotId,
+      generated_at: nowSec(), count: state.count, page_size: state.page_size,
+      page_count: state.page_count, pages_key_prefix: `delta-packs/${snapshotId}/`,
+    };
+    const manifestBody = JSON.stringify(manifest);
+    await env.ASSETS_BUCKET.put(`delta-packs/${snapshotId}/manifest.json`, manifestBody, {
+      httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=31536000, immutable' }
+    });
+    // Publish the current pointer only after every page and the immutable manifest are ready.
+    await env.ASSETS_BUCKET.put('delta-packs/latest-manifest.json', manifestBody, {
+      httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=60' }
+    });
+
+    const legacyResult = await env.DB.prepare(
+      `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, report_count, updated_at
+       FROM phone_records WHERE unlisted = 0 ORDER BY phone LIMIT 10000`
+    ).all();
+    const legacyRecords = legacyResult.results || [];
+    const legacy = {
+      dataset_id: state.dataset_id, name: state.name, generated_at: manifest.generated_at,
+      count: legacyRecords.length, records: legacyRecords, snapshot: true,
+      truncated_at_10000: state.count > legacyRecords.length, manifest_available: true,
+    };
+    await env.ASSETS_BUCKET.put('delta-packs/latest.json', JSON.stringify(legacy), {
+      httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=300' }
+    });
+    await env.ASSETS_BUCKET.put('delta-packs/snapshot.json', JSON.stringify(legacy), {
+      httpMetadata: { contentType: 'application/json' }
+    });
+    state.building = false;
+    state.published = true;
+    state.completed_at = nowSec();
+  }
+
+  await env.ASSETS_BUCKET.put(stateKey, JSON.stringify(state), {
+    httpMetadata: { contentType: 'application/json', cacheControl: 'no-store' }
+  });
+  return state;
+}
+
+async function handleAdminDatasetPreview(request, env) {
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  let body;
+  try { body = await request.json(); } catch { return jsonResponse({ error: 'صيغة الطلب JSON غير صحيحة' }, 400); }
+  const input = readAdminDatasetRows(body, env);
+  if (input.error) return jsonResponse({ error: input.error }, 400);
+  const datasetId = 'preview';
+  const { records, stats } = runAutonomousAiDatasetFilter(input.rawRows, {
+    defaultCountry: input.defaultCountry,
+    datasetId,
+  });
+  return jsonResponse({
+    ok: true,
+    name: input.name,
+    source: input.source,
+    license: input.license,
+    stats,
+    sample: records.slice(0, 20),
+    checksum: await sha256Hex(JSON.stringify(records)),
+    publishable: records.length > 0,
+  });
+}
+
 async function handleAdminDatasetUpload(request, env) {
   const adminErr = requireAdminError(request, env);
   if (adminErr) return adminErr;
+  if (!env.ASSETS_BUCKET) return jsonResponse({ error: 'يلزم ربط R2 قبل نشر قاعدة بيانات للعملاء؛ لم يتم حفظ أي تغيير.' }, 503);
+  let body;
+  try { body = await request.json(); } catch { return jsonResponse({ error: 'صيغة الطلب JSON غير صحيحة' }, 400); }
+  const input = readAdminDatasetRows(body, env);
+  if (input.error) return jsonResponse({ error: input.error }, 400);
 
-  const body = await request.json();
-  const datasetName = cleanDisplayName(body.name || 'External Dataset');
-  const format = String(body.format || 'json').toLowerCase();
-  const defaultCountry = body.default_country || env.DEFAULT_COUNTRY || 'EG';
   const datasetId = randomId('ds');
-
-  let rawRows = [];
-  if (format === 'csv') {
-    rawRows = parseDelimitedText(body.content || '', ',');
-  } else if (format === 'tsv') {
-    rawRows = parseDelimitedText(body.content || '', '\t');
-  } else {
-    rawRows = Array.isArray(body.records)
-      ? body.records
-      : safeJsonParse(body.content || '[]', []);
-  }
-
-  if (!Array.isArray(rawRows) || rawRows.length === 0) {
-    return jsonResponse({ error: 'لا توجد سجلات صالحة داخل الملف المرفوع' }, 400);
-  }
-
-  const { records, stats } = runAutonomousAiDatasetFilter(rawRows, {
-    defaultCountry,
+  const { records, stats } = runAutonomousAiDatasetFilter(input.rawRows, {
+    defaultCountry: input.defaultCountry,
     datasetId,
   });
+  if (!records.length) return jsonResponse({ error: 'لم ينتج الفلتر أي سجل صالح؛ لم يتم النشر.' }, 422);
 
-  // Upsert filtered clean records into D1
-  for (const r of records) {
-    await env.DB.prepare(
-      `INSERT INTO phone_records
-       (phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, dataset_id, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(phone) DO UPDATE SET
-         name_ar = CASE WHEN phone_records.verified = 1 AND excluded.verified = 0 THEN phone_records.name_ar ELSE excluded.name_ar END,
-         name_en = excluded.name_en,
-         category = excluded.category,
-         carrier = excluded.carrier,
-         city = excluded.city,
-         address = excluded.address,
-         website = excluded.website,
-         email = excluded.email,
-         verified = MAX(phone_records.verified, excluded.verified),
-         trust_score = MAX(phone_records.trust_score, excluded.trust_score),
-         spam_score = MAX(phone_records.spam_score, excluded.spam_score),
-         dataset_id = excluded.dataset_id,
-         updated_at = excluded.updated_at`
-    )
-      .bind(
-        r.phone, r.country, r.name_ar, r.name_en, r.category,
-        r.carrier, r.city, r.address, r.website, r.email,
-        r.verified, r.trust_score, r.spam_score, r.dataset_id, r.updated_at
-      )
-      .run();
-    if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${r.phone}`);
+  const checksum = await sha256Hex(JSON.stringify(records));
+  const now = nowSec();
+  const previousByPhone = new Map();
+  let newUniqueCount = 0;
+
+  // Batch indexed lookups in groups of 100 to stay below D1's bound-parameter cap.
+  for (let offset = 0; offset < records.length; offset += 100) {
+    const group = records.slice(offset, offset + 100);
+    const placeholders = group.map(() => '?').join(',');
+    const previousRows = await env.DB.prepare(
+      `SELECT * FROM phone_records WHERE phone IN (${placeholders})`
+    ).bind(...group.map(r => r.phone)).all();
+    const found = new Map((previousRows.results || []).map(row => [row.phone, row]));
+    for (const r of group) {
+      const previous = found.get(r.phone) || null;
+      previousByPhone.set(r.phone, previous);
+      if (!previous) newUniqueCount++;
+    }
   }
 
-  // Generate Offline Delta Sync Pack on Cloudflare R2 so Android apps sync automatically!
-  const deltaKey = `delta-packs/${datasetId}.json`;
-  const deltaPack = {
-    dataset_id: datasetId,
-    name: datasetName,
-    generated_at: nowSec(),
-    count: records.length,
-    records,
-  };
-  if (env.ASSETS_BUCKET) {
-    await env.ASSETS_BUCKET.put(deltaKey, JSON.stringify(deltaPack), {
-      httpMetadata: { contentType: 'application/json' },
-    });
-    await env.ASSETS_BUCKET.put('delta-packs/latest.json', JSON.stringify(deltaPack), {
-      httpMetadata: { contentType: 'application/json' },
-    });
+  const totalBefore = await env.DB.prepare('SELECT COUNT(*) AS total FROM phone_records WHERE unlisted = 0').first();
+  if ((Number(totalBefore?.total) || 0) + newUniqueCount > 100000) {
+    return jsonResponse({
+      error: 'تجاوزت القاعدة الحد الآمن الحالي للمزامنة المجزأة (100,000 سجل). لم يتم حفظ أي تغيير.',
+      current_count: Number(totalBefore?.total) || 0,
+      new_records: newUniqueCount,
+      limit: 100000,
+    }, 409);
   }
 
+  const statements = [];
+  const upsertColumns = '(phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, dataset_id, updated_at)';
+  const upsertSql = `INSERT INTO phone_records ${upsertColumns}
+    VALUES %VALUES%
+    ON CONFLICT(phone) DO UPDATE SET
+      name_ar = CASE WHEN phone_records.verified = 1 AND excluded.verified = 0 THEN phone_records.name_ar ELSE excluded.name_ar END,
+      name_en = CASE WHEN excluded.name_en = '' THEN phone_records.name_en ELSE excluded.name_en END,
+      category = excluded.category,
+      carrier = CASE WHEN excluded.carrier = '' THEN phone_records.carrier ELSE excluded.carrier END,
+      city = CASE WHEN excluded.city = '' THEN phone_records.city ELSE excluded.city END,
+      address = CASE WHEN excluded.address = '' THEN phone_records.address ELSE excluded.address END,
+      website = CASE WHEN excluded.website = '' THEN phone_records.website ELSE excluded.website END,
+      email = CASE WHEN excluded.email = '' THEN phone_records.email ELSE excluded.email END,
+      verified = MAX(phone_records.verified, excluded.verified),
+      trust_score = MAX(phone_records.trust_score, excluded.trust_score),
+      spam_score = MAX(phone_records.spam_score, excluded.spam_score),
+      dataset_id = excluded.dataset_id,
+      updated_at = excluded.updated_at`;
+
+  // Six records per multi-row statement keeps each SQL statement under D1's 100-parameter limit.
+  for (let offset = 0; offset < records.length; offset += 6) {
+    const group = records.slice(offset, offset + 6);
+    const historyValues = group.map(() => '(?, ?, ?)').join(',');
+    const historyParams = [];
+    const upsertValues = group.map(() => '(' + Array(15).fill('?').join(',') + ')').join(',');
+    const upsertParams = [];
+    for (const r of group) {
+      const previous = previousByPhone.get(r.phone);
+      historyParams.push(datasetId, r.phone, previous ? JSON.stringify(previous) : null);
+      upsertParams.push(
+        r.phone, r.country, r.name_ar, r.name_en, r.category, r.carrier || '', r.city || '',
+        r.address || '', r.website || '', r.email || '', r.verified ? 1 : 0,
+        r.trust_score ?? 0.7, r.spam_score ?? 0, datasetId, now
+      );
+    }
+    statements.push(env.DB.prepare(
+      `INSERT INTO dataset_record_history (dataset_id, phone, previous_json) VALUES ${historyValues}`
+    ).bind(...historyParams));
+    statements.push(env.DB.prepare(upsertSql.replace('%VALUES%', upsertValues)).bind(...upsertParams));
+  }
+
+  // Include dataset provenance in the same atomic D1 batch as its records and rollback history.
+  statements.push(env.DB.prepare(
+    `INSERT INTO datasets
+     (id, name, source_type, raw_count, clean_count, rejected_count, flagged_scam_count, r2_delta_key, status, uploaded_at, source, license, checksum, published_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`
+  ).bind(
+    datasetId, input.name, input.format, stats.rawCount, stats.cleanCount,
+    stats.rejectedInvalidPhone + stats.rejectedJunkOrProfane, stats.flaggedScamCount,
+    'delta-packs/snapshot.json', now, input.source, input.license, checksum, now
+  ));
+
+  await env.DB.batch(statements);
+
+  const snapshot = await publishCurrentDirectorySnapshot(env, datasetId, input.name);
+  await bumpDirectoryCacheVersion(env);
   await env.DB.prepare(
-    `INSERT INTO datasets (id, name, source_type, raw_count, clean_count, rejected_count, flagged_scam_count, r2_delta_key, status, uploaded_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`
-  )
-    .bind(
-      datasetId,
-      datasetName,
-      format,
-      stats.rawCount,
-      stats.cleanCount,
-      stats.rejectedInvalidPhone + stats.rejectedJunkOrProfane,
-      stats.flaggedScamCount,
-      deltaKey,
-      nowSec()
-    )
-    .run();
+    'INSERT INTO admin_audit_logs (action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?)'
+  ).bind('dataset.publish', 'dataset', datasetId, JSON.stringify({
+    name: input.name, source: input.source, license: input.license,
+    count: records.length, checksum, snapshot_count: snapshot.count,
+  }), now).run();
 
   return jsonResponse({
-    ok: true,
-    dataset_id: datasetId,
-    name: datasetName,
-    r2_delta_key: deltaKey,
-    ai_filter_stats: stats,
+    ok: true, dataset_id: datasetId, name: input.name, checksum,
+    ai_filter_stats: stats, global_snapshot: snapshot,
   });
+}
+
+async function handleAdminRebuildSnapshot(request, env) {
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  const snapshot = await publishCurrentDirectorySnapshot(env, 'manual_rebuild', 'Manual directory rebuild');
+  if (!snapshot.building && !snapshot.published) {
+    return jsonResponse({ error: 'تعذر بدء بناء لقطة المزامنة.', snapshot }, 409);
+  }
+  await env.DB.prepare(
+    'INSERT INTO admin_audit_logs (action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?)'
+  ).bind('directory.rebuild.started', 'directory', snapshot.snapshot_id, JSON.stringify(snapshot), nowSec()).run();
+  return jsonResponse({ ok: true, snapshot });
+}
+
+async function handleAdminSnapshotNext(request, env) {
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  let body;
+  try { body = await request.json(); } catch { return jsonResponse({ error: 'صيغة الطلب JSON غير صحيحة' }, 400); }
+  const snapshot = await advanceDirectorySnapshotBuild(env, String(body.snapshot_id || ''));
+  if (snapshot.error) return jsonResponse({ error: snapshot.error, snapshot: snapshot.state || null }, 409);
+  return jsonResponse({ ok: true, snapshot });
 }
 
 async function handleAdminListDatasets(request, env) {
@@ -525,36 +777,118 @@ async function handleAdminListDatasets(request, env) {
 }
 
 async function handleAdminDeleteDataset(request, env, datasetId) {
-  if (!isAdminAuthorized(request, env)) {
-    return jsonResponse({ error: 'غير مصرح' }, 401);
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  if (!env.ASSETS_BUCKET) return jsonResponse({ error: 'يلزم ربط R2 قبل التراجع حتى لا تنقطع مزامنة العملاء.' }, 503);
+  const dataset = await env.DB.prepare("SELECT id, name, status FROM datasets WHERE id = ?").bind(datasetId).first();
+  if (!dataset) return jsonResponse({ error: 'قاعدة البيانات غير موجودة' }, 404);
+  if (dataset.status === 'rolled_back') return jsonResponse({ ok: true, rolled_back: datasetId, already_rolled_back: true });
+
+  const superseded = await env.DB.prepare(
+    `SELECT COUNT(*) AS total
+     FROM dataset_record_history h
+     JOIN phone_records p ON p.phone = h.phone
+     WHERE h.dataset_id = ? AND p.dataset_id <> ?`
+  ).bind(datasetId, datasetId).first();
+  if ((Number(superseded?.total) || 0) > 0) {
+    return jsonResponse({
+      error: 'لا يمكن التراجع عن هذه الدفعة قبل التراجع عن الدفعات الأحدث التي عدّلت بعض سجلاتها.',
+      superseded_records: Number(superseded.total),
+      required_order: 'الأحدث أولًا ثم الأقدم',
+    }, 409);
   }
-  await env.DB.prepare(`DELETE FROM phone_records WHERE dataset_id = ?`).bind(datasetId).run();
-  await env.DB.prepare(`UPDATE datasets SET status = 'rolled_back' WHERE id = ?`).bind(datasetId).run();
-  return jsonResponse({ ok: true, rolled_back: datasetId });
+  const history = await env.DB.prepare(
+    'SELECT phone, previous_json FROM dataset_record_history WHERE dataset_id = ?'
+  ).bind(datasetId).all();
+  let restored = 0, removed = 0, skipped = 0;
+  for (const item of history.results || []) {
+    const current = await env.DB.prepare('SELECT dataset_id FROM phone_records WHERE phone = ?').bind(item.phone).first();
+    if (!current || current.dataset_id !== datasetId) { skipped++; continue; }
+    if (!item.previous_json) {
+      await env.DB.prepare('DELETE FROM phone_records WHERE phone = ? AND dataset_id = ?').bind(item.phone, datasetId).run();
+      removed++;
+    } else {
+      const p = safeJsonParse(item.previous_json, null);
+      if (!p) { skipped++; continue; }
+      await env.DB.prepare(
+        `INSERT OR REPLACE INTO phone_records
+         (phone, country, name_ar, name_en, category, carrier, city, address, website, email, avatar_url, social_json, verified, trust_score, spam_score, report_count, unlisted, dataset_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        p.phone, p.country, p.name_ar, p.name_en, p.category, p.carrier, p.city, p.address,
+        p.website, p.email, p.avatar_url, p.social_json, p.verified, p.trust_score,
+        p.spam_score, p.report_count, p.unlisted, p.dataset_id, p.updated_at
+      ).run();
+      restored++;
+    }
+  }
+  await env.DB.prepare("UPDATE datasets SET status = 'rolled_back' WHERE id = ?").bind(datasetId).run();
+  const snapshot = await publishCurrentDirectorySnapshot(env, datasetId, 'Directory after rollback');
+  await bumpDirectoryCacheVersion(env);
+  await env.DB.prepare(
+    'INSERT INTO admin_audit_logs (action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?)'
+  ).bind('dataset.rollback', 'dataset', datasetId, JSON.stringify({ restored, removed, skipped, snapshot_count: snapshot.count }), nowSec()).run();
+  return jsonResponse({ ok: true, rolled_back: datasetId, restored, removed, skipped, global_snapshot: snapshot });
 }
 
-async function handleSyncDelta(env) {
+async function handleSyncDelta(env, url) {
+  const manifestOnly = url.searchParams.get('manifest') === '1';
+  const snapshotId = String(url.searchParams.get('snapshot_id') || '');
+  const pageParam = url.searchParams.get('page');
+  if (env.ASSETS_BUCKET && (manifestOnly || pageParam !== null)) {
+    if (!manifestOnly && !/^[A-Za-z0-9_-]{1,80}$/.test(snapshotId)) {
+      return jsonResponse({ error: 'معرّف نسخة المزامنة غير صالح' }, 400);
+    }
+    const manifestKey = manifestOnly
+      ? 'delta-packs/latest-manifest.json'
+      : `delta-packs/${snapshotId}/manifest.json`;
+    const manifestObj = await env.ASSETS_BUCKET.get(manifestKey);
+    if (!manifestObj) return jsonResponse({ error: 'نسخة المزامنة المطلوبة غير موجودة أو انتهت صلاحيتها' }, 404);
+    const manifest = safeJsonParse(await new Response(manifestObj.body).text(), null);
+    if (!manifest || manifest.manifest !== true || manifest.snapshot !== true) {
+      return jsonResponse({ error: 'بيانات فهرس المزامنة غير صالحة' }, 503);
+    }
+    if (manifestOnly) {
+      return jsonResponse(manifest, 200, { 'Cache-Control': 'public, max-age=60' });
+    }
+    if (manifest.snapshot_id !== snapshotId) {
+      return jsonResponse({ error: 'معرّف نسخة المزامنة لا يطابق الفهرس' }, 400);
+    }
+    const pageIndex = Number(pageParam);
+    if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= Number(manifest.page_count)) {
+      return jsonResponse({ error: 'رقم صفحة المزامنة غير صالح' }, 400);
+    }
+    const key = `delta-packs/${snapshotId}/page-${String(pageIndex).padStart(5, '0')}.json`;
+    const pageObj = await env.ASSETS_BUCKET.get(key);
+    if (!pageObj) return jsonResponse({ error: 'صفحة المزامنة غير موجودة؛ أعد بناء اللقطة' }, 503);
+    const pagePack = safeJsonParse(await new Response(pageObj.body).text(), null);
+    if (!pagePack || pagePack.snapshot_id !== snapshotId || pagePack.page_index !== pageIndex || !Array.isArray(pagePack.records)) {
+      return jsonResponse({ error: 'صفحة المزامنة غير مكتملة أو غير صالحة' }, 503);
+    }
+    return jsonResponse(pagePack, 200, { 'Cache-Control': 'public, max-age=31536000, immutable' });
+  }
+
   if (env.ASSETS_BUCKET) {
     const obj = await env.ASSETS_BUCKET.get('delta-packs/latest.json');
     if (obj) {
-      return new Response(obj.body, {
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS },
-      });
+      const storedPack = safeJsonParse(await new Response(obj.body).text(), null);
+      if (storedPack?.snapshot === true && Array.isArray(storedPack.records)) {
+        return jsonResponse(storedPack, 200, { 'Cache-Control': 'public, max-age=300' });
+      }
     }
   }
   const res = await env.DB.prepare(
-    `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, updated_at
-     FROM phone_records
-     WHERE unlisted = 0
-     ORDER BY updated_at DESC
-     LIMIT 2000`
+    `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, report_count, updated_at
+     FROM phone_records WHERE unlisted = 0 ORDER BY phone LIMIT 10000`
   ).all();
   return jsonResponse({
-    dataset_id: 'live_d1_sync',
+    dataset_id: 'live_d1_snapshot',
     generated_at: nowSec(),
     count: (res.results || []).length,
     records: res.results || [],
-  });
+    snapshot: true,
+    truncated_at_10000: (res.results || []).length === 10000,
+  }, 200, { 'Cache-Control': 'public, max-age=300' });
 }
 
 /**
@@ -814,6 +1148,37 @@ async function handleStoreLatest(env, url) {
   return jsonResponse(app);
 }
 
+async function handleAdminUploadAppFile(request, env) {
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  if (!env.ASSETS_BUCKET) return jsonResponse({ error: 'تخزين R2 غير مربوط بالخادم' }, 503);
+
+  const slug = String(request.headers.get('X-App-Slug') || '').toLowerCase();
+  const version = String(request.headers.get('X-App-Version') || '').trim();
+  if (!/^[a-z0-9][a-z0-9-_]{1,63}$/.test(slug) || !/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-zA-Z0-9.-]+)?$/.test(version)) {
+    return jsonResponse({ error: 'معرّف التطبيق أو رقم الإصدار غير صالح' }, 400);
+  }
+  const declaredLength = Number(request.headers.get('Content-Length') || 0);
+  if (declaredLength > 25 * 1024 * 1024) return jsonResponse({ error: 'الحد الأقصى لحجم APK هو 25 ميجابايت' }, 413);
+
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.length < 4 || bytes.length > 25 * 1024 * 1024) {
+    return jsonResponse({ error: 'حجم ملف APK غير صالح أو يتجاوز 25 ميجابايت' }, 400);
+  }
+  // APK is a ZIP container. Reject obvious non-APK payloads before writing to R2.
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 0x03 || bytes[3] !== 0x04) {
+    return jsonResponse({ error: 'الملف لا يحمل ترويسة ZIP متوقعة لملف APK' }, 415);
+  }
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  const key = `apks/${slug}-${version}.apk`;
+  await env.ASSETS_BUCKET.put(key, bytes, {
+    httpMetadata: { contentType: 'application/vnd.android.package-archive' },
+    customMetadata: { sha256, version, slug },
+  });
+  return jsonResponse({ ok: true, slug, version, apk_r2_key: key, apk_sha256: sha256, apk_size_bytes: bytes.length });
+}
+
 async function handleAdminPublishApp(request, env) {
   if (!isAdminAuthorized(request, env)) {
     return jsonResponse({ error: 'غير مصرح' }, 401);
@@ -822,6 +1187,13 @@ async function handleAdminPublishApp(request, env) {
   const slug = String(b.slug || '').toLowerCase().replace(/[^a-z0-9-_]/g, '');
   if (!slug || !b.name_ar || !b.latest_version) {
     return jsonResponse({ error: 'الحقول الأساسية مطلوبة (slug, name_ar, latest_version)' }, 400);
+  }
+  const requestedApkKey = String(b.apk_r2_key || '').trim();
+  const requestedSha = String(b.apk_sha256 || '').trim();
+  const requestedSize = parseInt(b.apk_size_bytes || '0', 10);
+  if (requestedApkKey && (!/^[a-zA-Z0-9/_-]+\.apk$/.test(requestedApkKey)
+      || !/^[a-f0-9]{64}$/i.test(requestedSha) || requestedSize <= 0)) {
+    return jsonResponse({ error: 'لا يمكن نشر APK دون مسار R2 صالح وبصمة SHA-256 وحجم صحيح.' }, 400);
   }
   await env.DB.prepare(
     `INSERT INTO store_apps
@@ -1017,10 +1389,20 @@ async function handleAdminReviewSubmission(request, env) {
         `UPDATE phone_records SET category = 'personal', spam_score = 0, report_count = 0, name_ar = CASE WHEN ? != '' THEN ? ELSE name_ar END, updated_at = ? WHERE phone = ?`
       ).bind(sub.name_ar || '', sub.name_ar || '', now, sub.phone).run();
     }
-    if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${sub.phone}`);
+    await bumpDirectoryCacheVersion(env);
   }
 
   return jsonResponse({ ok: true, submission_id: id, decision });
+}
+
+async function handleAdminAudit(request, env, url) {
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10)));
+  const rows = await env.DB.prepare(
+    'SELECT id, action, entity_type, entity_id, details_json, created_at FROM admin_audit_logs ORDER BY id DESC LIMIT ?'
+  ).bind(limit).all();
+  return jsonResponse({ logs: rows.results || [] });
 }
 
 async function handleAdminAnalytics(request, env) {
@@ -1275,8 +1657,17 @@ async function handleAuthOtpVerify(request, env, preParsedBody = null) {
     return jsonResponse({ error: 'كود التحقق غير صحيح' }, 401);
   }
 
-  // Consume OTP atomically
-  await env.DB.prepare(`UPDATE auth_otps SET consumed = 1 WHERE id = ?`).bind(otpId).run();
+  // Atomically consume the challenge. A conditional UPDATE prevents two concurrent
+  // verification requests from both passing the earlier SELECT and minting sessions.
+  const consumed = await env.DB.prepare(
+    `UPDATE auth_otps
+     SET consumed = 1
+     WHERE id = ? AND consumed = 0 AND attempts < max_attempts AND expires_at >= ?`
+  ).bind(otpId, now).run();
+  const consumedRows = Number(consumed?.meta?.changes ?? consumed?.meta?.rows_written ?? 0);
+  if (consumedRows !== 1) {
+    return jsonResponse({ error: 'كود التحقق استُخدم بالفعل أو انتهت صلاحيته — اطلب كوداً جديداً' }, 409);
+  }
 
   // Upsert verified phone ownership account
   await env.DB.prepare(
@@ -1465,7 +1856,7 @@ export default {
       }
 
       if (path === '/api/v1/health' && method === 'GET') {
-        return jsonResponse({ status: 'ok', service: 'kashif-shield-api', version: '2.8.0', region: 'edge-mena', time: nowSec() });
+        return jsonResponse({ status: 'ok', service: 'kashif-shield-api', version: '2.9.0', region: 'edge-mena', time: nowSec() });
       }
       if (path === '/api/v1/auth/otp/request' && method === 'POST') return await handleAuthOtpRequest(request, env);
       if (path === '/api/v1/auth/otp/verify' && method === 'POST') return await handleAuthOtpVerify(request, env);
@@ -1489,6 +1880,9 @@ export default {
       if (path === '/api/v1/disputes/appeal' && method === 'POST') return await handleDisputeAppeal(request, env);
 
       // Admin External Dataset Ingestion, Moderation Queue & Live Usage Analytics
+      if (path === '/api/v1/admin/datasets/preview' && method === 'POST') return await handleAdminDatasetPreview(request, env);
+      if (path === '/api/v1/admin/datasets/rebuild-snapshot' && method === 'POST') return await handleAdminRebuildSnapshot(request, env);
+      if (path === '/api/v1/admin/datasets/snapshot/next' && method === 'POST') return await handleAdminSnapshotNext(request, env);
       if (path === '/api/v1/admin/datasets/upload' && method === 'POST') return await handleAdminDatasetUpload(request, env);
       if (path === '/api/v1/admin/datasets' && method === 'GET') return await handleAdminListDatasets(request, env);
       if (path.startsWith('/api/v1/admin/datasets/') && method === 'DELETE') {
@@ -1497,7 +1891,8 @@ export default {
       if (path === '/api/v1/admin/submissions' && method === 'GET') return await handleAdminListSubmissions(request, env, url);
       if (path === '/api/v1/admin/submissions/review' && method === 'POST') return await handleAdminReviewSubmission(request, env);
       if (path === '/api/v1/admin/analytics' && method === 'GET') return await handleAdminAnalytics(request, env);
-      if (path === '/api/v1/sync/delta' && method === 'GET') return await handleSyncDelta(env);
+      if (path === '/api/v1/admin/audit' && method === 'GET') return await handleAdminAudit(request, env, url);
+      if (path === '/api/v1/sync/delta' && method === 'GET') return await handleSyncDelta(env, url);
 
       // Family AI Shield + Push Token Registration + Remote Hangup (all BOLA-protected!)
       if (path === '/api/v1/family/register-token' && method === 'POST') return await handleFamilyRegisterToken(request, env);
@@ -1512,6 +1907,7 @@ export default {
       // Cloudflare Storefront & OTA Updater
       if (path === '/api/v1/store/apps' && method === 'GET') return await handleStoreApps(env);
       if (path === '/api/v1/store/latest' && method === 'GET') return await handleStoreLatest(env, url);
+      if (path === '/api/v1/admin/store/apps/upload' && method === 'POST') return await handleAdminUploadAppFile(request, env);
       if (path === '/api/v1/admin/store/apps' && method === 'POST') return await handleAdminPublishApp(request, env);
       if (path.startsWith('/api/v1/store/download/') && method === 'GET') {
         return await handleStoreDownload(env, path.split('/').pop());

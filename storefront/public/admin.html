@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <title>لوحة إدارة كاشف شيلد</title>
+  <link rel="stylesheet" href="./admin.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><div class="logo">🛡️</div><div><h1>كاشف شيلد</h1><small>مركز التحكم والإدارة</small></div></div>
+    <div class="top-actions"><span id="connection-state" class="status offline">غير متصل</span><button id="logout" class="btn ghost hidden">تسجيل الخروج</button></div>
+  </header>
+  <main class="shell">
+    <section id="login-panel" class="panel login">
+      <h2>دخول المدير</h2>
+      <p class="muted">مفتاح الإدارة لا يُحفظ إلا في جلسة علامة التبويب الحالية، ولا يُكتب داخل ملفات الموقع.</p>
+      <label>رابط Worker API<input id="api-url" type="url" placeholder="https://your-worker.workers.dev" autocomplete="url"></label>
+      <label>مفتاح الإدارة<input id="admin-token" type="password" autocomplete="current-password" placeholder="أدخل ADMIN_TOKEN"></label>
+      <button id="login" class="btn primary">تحقق ودخول</button>
+      <p id="login-message" class="message" role="status"></p>
+    </section>
+
+    <section id="admin-app" class="hidden">
+      <nav class="nav" aria-label="أقسام الإدارة">
+        <button class="nav-btn active" data-view="overview">الرئيسية</button>
+        <button class="nav-btn" data-view="datasets">قواعد البيانات</button>
+        <button class="nav-btn" data-view="moderation">المراجعة والبلاغات</button>
+        <button class="nav-btn" data-view="family">درع العائلة</button>
+        <button class="nav-btn" data-view="releases">التطبيق والتحديثات</button>
+        <button class="nav-btn" data-view="system">حالة المنظومة</button>
+      </nav>
+
+      <section id="view-overview" class="view active">
+        <div class="heading"><div><h2>نظرة عامة</h2><p class="muted">مؤشرات المنظومة من قاعدة البيانات الحية.</p></div><button id="refresh-overview" class="btn secondary">تحديث البيانات</button></div>
+        <div id="overview-stats" class="stats"><div class="stat"><b>—</b><span>في انتظار الاتصال</span></div></div>
+        <div class="grid two">
+          <article class="panel"><h3>أكثر الأرقام بلاغًا</h3><div id="top-scams" class="table-wrap empty">لم يتم التحميل بعد.</div></article>
+          <article class="panel"><h3>أكثر عمليات البحث</h3><div id="top-lookups" class="table-wrap empty">لم يتم التحميل بعد.</div></article>
+        </div>
+      </section>
+
+      <section id="view-datasets" class="view">
+        <div class="heading"><div><h2>مركز قواعد البيانات</h2><p class="muted">ارفع قاعدة من جهازك، افحصها، ثم اعتمد نشرها إلى قاعدة المنظومة ومزامنة العملاء.</p></div><div class="actions"><button id="reload-datasets" class="btn secondary">تحديث القائمة</button><button id="rebuild-snapshot" class="btn primary">إعادة بناء حزمة المزامنة لكل العملاء</button></div></div>
+        <article class="panel">
+          <h3>رفع قاعدة جديدة</h3>
+          <div class="notice">لا ترفع دفاتر جهات الاتصال الخاصة أو قواعد مسرّبة أو بيانات لا تملك حق استخدامها. يجب إدخال المصدر والترخيص قبل المعاينة والنشر. لا يُنشر الملف الأصلي للعملاء؛ تُنشر السجلات المقبولة فقط.</div>
+          <div class="form-grid">
+            <label>اسم القاعدة<input id="ds-name" value="قاعدة أرقام موثقة" maxlength="100"></label>
+            <label>الدولة الافتراضية<select id="ds-country"><option value="EG">مصر (+20)</option><option value="SA">السعودية (+966)</option><option value="AE">الإمارات (+971)</option><option value="KW">الكويت (+965)</option><option value="JO">الأردن (+962)</option><option value="MA">المغرب (+212)</option><option value="DZ">الجزائر (+213)</option><option value="TN">تونس (+216)</option><option value="QA">قطر (+974)</option><option value="BH">البحرين (+973)</option><option value="OM">عُمان (+968)</option><option value="LB">لبنان (+961)</option></select></label>
+            <label>رابط المصدر أو وصفه<input id="ds-source" placeholder="رابط الموقع الرسمي أو اسم المصدر" maxlength="500"></label>
+            <label>الترخيص / الإذن بالاستخدام<input id="ds-license" placeholder="مثال: CC0 أو ODbL أو إذن مكتوب" maxlength="300"></label>
+          </div>
+          <label class="file-drop">اختر ملف قاعدة البيانات من جهازك<input id="ds-file" type="file" accept=".csv,.tsv,.json,.txt,.db,.sqlite,.sqlite3"></label>
+          <div id="sqlite-options" class="hidden"><label>جدول SQLite المراد استيراده<select id="sqlite-table"></select></label><p class="muted">سيتم استخراج صفوف الجدول المحدد داخل المتصفح. لا يتم رفع ملف SQLite الخام.</p></div>
+          <label>أو الصق محتوى CSV / TSV / JSON<textarea id="ds-text" rows="7" placeholder="phone,name_ar,name_en,category,city&#10;01000000000,اسم النشاط,Company,business,القاهرة"></textarea></label>
+          <label class="check"><input id="legal-confirm" type="checkbox"> أؤكد أن لدي حق استخدام هذه البيانات ونشرها، وأنها لا تحتوي على بيانات شخصية مسرّبة أو جهات اتصال خاصة.</label>
+          <div class="actions"><button id="preview-dataset" class="btn secondary">1) معاينة وفحص آمن</button><button id="publish-dataset" class="btn primary" disabled>2) اعتماد ونشر لجميع العملاء</button><button id="clear-dataset" class="btn ghost">مسح النموذج</button></div>
+          <div id="dataset-preview" class="result empty">لم تتم معاينة أي ملف.</div>
+          <p id="dataset-message" class="message" role="status"></p>
+        </article>
+        <article class="panel"><h3>القواعد المنشورة وسجل الإصدارات</h3><div id="dataset-list" class="table-wrap empty">اضغط تحديث القائمة.</div></article>
+      </section>
+
+      <section id="view-moderation" class="view">
+        <div class="heading"><div><h2>المراجعة والبلاغات</h2><p class="muted">طلبات توثيق الأنشطة والاعتراضات والبلاغات التي تنتظر قرار الإدارة.</p></div><button id="reload-moderation" class="btn secondary">تحديث الطلبات</button></div>
+        <article class="panel"><div id="moderation-list" class="table-wrap empty">لم يتم التحميل بعد.</div></article>
+      </section>
+
+      <section id="view-family" class="view">
+        <div class="heading"><div><h2>درع العائلة</h2><p class="muted">مؤشرات إجمالية فقط؛ لا تعرض لوحة الإدارة محتوى مكالمات أفراد الأسرة أو رسائلهم الخاصة.</p></div><button id="reload-family" class="btn secondary">تحديث المؤشرات</button></div>
+        <div id="family-stats" class="stats"><div class="stat"><b>—</b><span>لم يتم التحميل بعد</span></div></div>
+        <article class="panel"><h3>مبادئ الإدارة</h3><ul><li>لا تظهر محتويات المكالمات أو الرسائل الخاصة في لوحة المدير.</li><li>لا تُرسل أوامر قطع أو حظر إلى أجهزة العملاء من لوحة عامة.</li><li>إلغاء الاقتران وإدارة الأذونات يظلان تحت سيطرة صاحب الجهاز والحامي المصرح له.</li><li>تُسجل العمليات الإدارية الحساسة في سجل تدقيق.</li></ul></article>
+      </section>
+
+      <section id="view-releases" class="view">
+        <div class="heading"><div><h2>إدارة التطبيق والتحديثات</h2><p class="muted">تسجيل بيانات الإصدار وبيانات التحقق قبل نشره.</p></div></div>
+        <article class="panel">
+          <div class="form-grid">
+            <label>معرّف التطبيق<input id="app-slug" value="kashif-shield"></label>
+            <label>الاسم العربي<input id="app-name" value="كاشف شيلد"></label>
+            <label>رقم الإصدار<input id="app-version" placeholder="2.9.0"></label>
+            <label>Version Code<input id="app-vcode" type="number" min="1" value="1"></label>
+            <label>مفتاح ملف APK في R2<input id="app-r2-key" placeholder="apks/kashif-shield-2.9.0.apk"></label>
+            <label>SHA-256<input id="app-sha" placeholder="64 حرفًا سداسيًا"></label>
+            <label>حجم APK بالبايت<input id="app-size" type="number" min="0"></label>
+            <label>رابط تقرير الفحص<input id="app-vt" type="url" placeholder="https://..."></label>
+          <label>ملف APK من جهازك<input id="apk-file" type="file" accept=".apk,application/vnd.android.package-archive"></label>
+          </div>
+          <label>وصف الإصدار<textarea id="app-description" rows="3"></textarea></label>
+          <label>سجل التغييرات<textarea id="app-changelog" rows="4"></textarea></label>
+          <div class="actions"><button id="upload-apk" class="btn secondary">رفع APK والتحقق من SHA-256</button><button id="publish-app" class="btn primary">حفظ بيانات الإصدار</button></div>
+          <p id="release-message" class="message"></p>
+          <p class="muted">هذا الإجراء يسجل بيانات الإصدار في المتجر. رفع ملف APK نفسه إلى R2 يحتاج مسار رفع مستقلًا، ولا نعلن نجاح تنزيله قبل التحقق من وجود الملف وبصمته.</p>
+        </article>
+      </section>
+
+      <section id="view-system" class="view">
+        <div class="heading"><div><h2>حالة المنظومة</h2><p class="muted">فحص اتصال الخدمات المتاحة دون تغيير إعدادات الإنتاج.</p></div><button id="run-health" class="btn secondary">تشغيل الفحص</button></div>
+        <article class="panel"><div id="health-result" class="result empty">لم يتم الفحص بعد.</div></article>
+        <article class="panel"><h3>سجل تدقيق المدير</h3><p class="muted">آخر العمليات الإدارية التي سجلها الخادم.</p><div id="audit-list" class="table-wrap empty">لم يتم التحميل بعد.</div></article>
+        <article class="panel"><h3>إعدادات الجلسة الحالية</h3><p id="session-info" class="muted">لا توجد جلسة مدير نشطة.</p><button id="clear-session" class="btn danger">إنهاء الجلسة ومسح المفتاح</button></article>
+      </section>
+    </section>
+  </main>
+  <script src="./admin.js" defer></script>
+</body>
+</html>

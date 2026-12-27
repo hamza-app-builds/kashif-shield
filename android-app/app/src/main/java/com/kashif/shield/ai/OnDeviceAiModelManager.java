@@ -11,6 +11,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
 
 /**
  * 100% Honest & SHA-256 Verified On-Device AI Model Manager (Zero Paid Cloud APIs):
@@ -82,44 +83,75 @@ public class OnDeviceAiModelManager {
         if (downloadUrl == null || !downloadUrl.startsWith("https://")) {
             throw new SecurityException("مرفوض: يجب تحميل نماذج الذكاء الاصطناعي عبر رابط HTTPS مشفّر فقط.");
         }
-        File out = new File(getModelsDir(ctx), fileName);
-        File tmp = new File(getModelsDir(ctx), fileName + ".part");
+        if (fileName == null || !fileName.matches("^[A-Za-z0-9._-]{1,120}$")
+                || fileName.contains("..")) {
+            throw new SecurityException("مرفوض: اسم ملف النموذج غير صالح.");
+        }
+        if (!OtaUpdater.isValidSha256Hex(expectedSha256)) {
+            throw new SecurityException("مرفوض: لا يمكن تثبيت نموذج دون بصمة SHA-256 صحيحة.");
+        }
+
+        File dir = getModelsDir(ctx);
+        File out = new File(dir, fileName);
+        File tmp = new File(dir, fileName + ".part");
         HttpURLConnection conn = (HttpURLConnection) new URL(downloadUrl).openConnection();
+        conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(25000);
-        long total = conn.getContentLengthLong();
-        try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
-            byte[] buf = new byte[16384];
-            long read = 0;
-            int n;
-            int lastPct = -1;
-            while ((n = is.read(buf)) > 0) {
-                fos.write(buf, 0, n);
-                read += n;
-                if (total > 0 && listener != null) {
-                    int pct = (int) ((read * 100L) / total);
-                    if (pct != lastPct) {
-                        lastPct = pct;
-                        listener.onProgress(pct, "جاري التحميل الآمن: " + pct + "%");
+        conn.setRequestProperty("Accept-Encoding", "identity");
+        long total = -1L;
+        try {
+            int status = conn.getResponseCode();
+            if (status != HttpURLConnection.HTTP_OK) {
+                throw new SecurityException("رفض تنزيل النموذج: استجابة الخادم غير صالحة (" + status + ").");
+            }
+            total = conn.getContentLengthLong();
+            final long maxModelBytes = 2L * 1024L * 1024L * 1024L;
+            if (total > maxModelBytes) {
+                throw new SecurityException("حجم حزمة النموذج يتجاوز الحد الآمن المسموح.");
+            }
+            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[16384];
+                long read = 0;
+                int n;
+                int lastPct = -1;
+                while ((n = is.read(buf)) > 0) {
+                    read += n;
+                    if (read > maxModelBytes) {
+                        throw new SecurityException("تم إيقاف تنزيل النموذج لتجاوز حد الحجم الآمن.");
+                    }
+                    fos.write(buf, 0, n);
+                    if (total > 0 && listener != null) {
+                        int pct = (int) ((read * 100L) / total);
+                        if (pct != lastPct) {
+                            lastPct = pct;
+                            listener.onProgress(pct, "جاري التحميل الآمن: " + pct + "%");
+                        }
                     }
                 }
+                fos.getFD().sync();
             }
+            String actual = OtaUpdater.computeSha256Hex(tmp);
+            if (!MessageDigest.isEqual(
+                    actual.toLowerCase(java.util.Locale.US).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    expectedSha256.trim().toLowerCase(java.util.Locale.US).getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                throw new SecurityException("فشل فحص سلامة النموذج SHA-256 — تم رفض الملف.");
+            }
+            if (out.exists() && !out.delete()) {
+                throw new java.io.IOException("تعذر استبدال ملف النموذج القديم بأمان.");
+            }
+            if (!tmp.renameTo(out)) {
+                throw new java.io.IOException("تعذر تثبيت ملف النموذج بعد التحقق.");
+            }
+            if (listener != null) listener.onProgress(100, "تم التحقق من النموذج وتثبيته بنجاح.");
+            return out;
+        } catch (Exception e) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            throw e;
         } finally {
             conn.disconnect();
         }
-
-        if (expectedSha256 != null && expectedSha256.trim().length() == 64) {
-            String actual = OtaUpdater.computeSha256Hex(tmp);
-            if (!actual.equalsIgnoreCase(expectedSha256.trim())) {
-                //noinspection ResultOfMethodCallIgnored
-                tmp.delete();
-                throw new SecurityException("فشل فحص سلامة النموذج SHA-256 — تم حذف الملف فوراً لحمايتك.");
-            }
-        }
-        //noinspection ResultOfMethodCallIgnored
-        tmp.renameTo(out);
-        if (listener != null) listener.onProgress(100, "✅ تم التحقق بـ SHA-256 وتثبيت النموذج بنجاح!");
-        return out;
     }
 
     /**

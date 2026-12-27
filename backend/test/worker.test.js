@@ -10,9 +10,11 @@ function createMockD1() {
   const m1 = path.resolve(import.meta.dirname, '../migrations/0001_schema.sql');
   const m2 = path.resolve(import.meta.dirname, '../migrations/0002_moderation_and_push.sql');
   const m3 = path.resolve(import.meta.dirname, '../migrations/0003_auth_otp_and_sessions.sql');
+  const m4 = path.resolve(import.meta.dirname, '../migrations/0004_admin_dataset_governance.sql');
   db.exec(fs.readFileSync(m1, 'utf8'));
   db.exec(fs.readFileSync(m2, 'utf8'));
   db.exec(fs.readFileSync(m3, 'utf8'));
+  db.exec(fs.readFileSync(m4, 'utf8'));
 
   return {
     prepare(sql) {
@@ -39,6 +41,11 @@ function createMockD1() {
         },
       };
       return stmtApi;
+    },
+    async batch(statements) {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      return results;
     },
   };
 }
@@ -98,6 +105,20 @@ async function req(env, urlPath, options = {}) {
   return { status: res.status, data };
 }
 
+async function finishSnapshot(env, started) {
+  let current = started;
+  while (current && current.building && !current.published) {
+    const step = await req(env, '/api/v1/admin/datasets/snapshot/next', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: JSON.stringify({ snapshot_id: current.snapshot_id }),
+    });
+    assert.equal(step.status, 200);
+    current = step.data.snapshot;
+  }
+  return current;
+}
+
 /**
  * Helper: authenticates a phone + device via the REAL 2-step OTP flow.
  */
@@ -128,14 +149,14 @@ async function authenticateViaOtp(env, phone, deviceId) {
   return otpVerify.data;
 }
 
-test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & API Suite', async (t) => {
+test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.9.0 Security & API Suite', async (t) => {
   const env = createEnv();
 
-  await t.test('1. Health endpoint reports v2.8.0 cleanly', async () => {
+  await t.test('1. Health endpoint reports v2.9.0 cleanly', async () => {
     const { status, data } = await req(env, '/api/v1/health');
     assert.equal(status, 200);
     assert.equal(data.status, 'ok');
-    assert.equal(data.version, '2.8.0');
+    assert.equal(data.version, '2.9.0');
   });
 
   await t.test('2. SECURITY: Registration without OTP is strictly REJECTED (403) & prod never leaks OTP', async () => {
@@ -222,6 +243,35 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
       '19623,البنك الأهلي المصري,NBE Official,مصر,true',
     ].join('\n');
 
+    const preview = await req(env, '/api/v1/admin/datasets/preview', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Token': 'secret-admin-key-2026-prod',
+      },
+      body: JSON.stringify({
+        name: 'Egypt Verified & Test Dataset',
+        source: 'https://example.org/verified-directory',
+        license: 'CC0 test fixture',
+        format: 'csv',
+        content: csv,
+      }),
+    });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.data.publishable, true);
+    assert.equal(preview.data.stats.cleanCount, 3);
+    const beforePublish = await req(env, '/api/v1/admin/datasets', {
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(beforePublish.data.datasets.length, 0);
+
+    const missingLicense = await req(env, '/api/v1/admin/datasets/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: JSON.stringify({ name: 'No provenance', format: 'csv', content: csv }),
+    });
+    assert.equal(missingLicense.status, 400);
+
     const { status, data } = await req(env, '/api/v1/admin/datasets/upload', {
       method: 'POST',
       headers: {
@@ -230,6 +280,8 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
       },
       body: JSON.stringify({
         name: 'Egypt Verified & Test Dataset',
+        source: 'https://example.org/verified-directory',
+        license: 'CC0 test fixture',
         format: 'csv',
         content: csv,
       }),
@@ -246,9 +298,40 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
     assert.equal(scamLookup.data.category, 'scam');
     assert.ok(scamLookup.data.spam_score >= 85);
 
+    const completedUploadSnapshot = await finishSnapshot(env, data.global_snapshot);
+    assert.equal(completedUploadSnapshot.published, true);
+
     const delta = await req(env, '/api/v1/sync/delta');
     assert.equal(delta.status, 200);
     assert.equal(delta.data.count, 3);
+
+    const manifest = await req(env, '/api/v1/sync/delta?manifest=1');
+    assert.equal(manifest.status, 200);
+    assert.equal(manifest.data.manifest, true);
+    assert.equal(manifest.data.count, 3);
+    assert.equal(manifest.data.page_size, 2000);
+    assert.equal(manifest.data.page_count, 1);
+
+    const page = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=0');
+    assert.equal(page.status, 200);
+    assert.equal(page.data.snapshot_id, manifest.data.snapshot_id);
+    assert.equal(page.data.page_index, 0);
+    assert.equal(page.data.records.length, 3);
+
+    const stalePage = await req(env, '/api/v1/sync/delta?snapshot_id=stale-snapshot&page=0');
+    assert.equal(stalePage.status, 404);
+
+    const invalidPage = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=9');
+    assert.equal(invalidPage.status, 400);
+
+    const listed = await req(env, '/api/v1/admin/datasets', {
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.data.datasets[0].source, 'https://example.org/verified-directory');
+    assert.equal(listed.data.datasets[0].license, 'CC0 test fixture');
+    assert.equal(listed.data.datasets[0].checksum.length, 64);
+    assert.equal(delta.data.snapshot, true);
   });
 
   await t.test('4. Community Opt-In Sync + Authenticated My Tags + Ghost Mode (REQUIRE_DEVICE_AUTH=1)', async () => {
@@ -588,5 +671,210 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
     const restored = await req(env, '/api/v1/lookup?phone=01012345678');
     assert.equal(restored.data.spam_score, 0);
     assert.equal(restored.data.category, 'personal');
+  });
+
+  await t.test('11. Admin dataset rollback restores the directory and writes audit records', async () => {
+    const upload = await req(env, '/api/v1/admin/datasets/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: JSON.stringify({
+        name: 'Rollback fixture',
+        source: 'https://example.org/rollback-fixture',
+        license: 'CC0 test fixture',
+        format: 'json',
+        records: [{ phone: '01077778888', name_ar: 'اختبار التراجع', category: 'business', city: 'القاهرة' }],
+      }),
+    });
+    assert.equal(upload.status, 200);
+    const before = await req(env, '/api/v1/lookup?phone=01077778888');
+    assert.equal(before.data.found, true);
+
+    const rollback = await req(env, '/api/v1/admin/datasets/' + upload.data.dataset_id, {
+      method: 'DELETE',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(rollback.status, 200);
+    assert.equal(rollback.data.removed, 1);
+
+    const after = await req(env, '/api/v1/lookup?phone=01077778888');
+    assert.equal(after.data.found, false);
+
+    const audit = await req(env, '/api/v1/admin/audit?limit=20', {
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(audit.status, 200);
+    assert.ok(audit.data.logs.some(x => x.action === 'dataset.rollback'));
+
+    const rebuild = await req(env, '/api/v1/admin/datasets/rebuild-snapshot', {
+      method: 'POST',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: '{}',
+    });
+    assert.equal(rebuild.status, 200);
+    const completedRollbackSnapshot = await finishSnapshot(env, rebuild.data.snapshot);
+    assert.equal(completedRollbackSnapshot.published, true);
+  });
+
+  await t.test('12. Overlapping dataset rollback must happen newest-first', async () => {
+    async function importOne(name, displayName) {
+      return req(env, '/api/v1/admin/datasets/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+        body: JSON.stringify({
+          name,
+          source: 'https://example.org/' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+          license: 'CC0 test fixture',
+          format: 'json',
+          records: [{ phone: '01055550001', name_ar: displayName, category: 'business', city: 'القاهرة' }],
+        }),
+      });
+    }
+    const first = await importOne('Overlap A', 'النسخة الأولى');
+    const second = await importOne('Overlap B', 'النسخة الثانية');
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+
+    const blocked = await req(env, '/api/v1/admin/datasets/' + first.data.dataset_id, {
+      method: 'DELETE',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(blocked.status, 409);
+
+    const rollbackSecond = await req(env, '/api/v1/admin/datasets/' + second.data.dataset_id, {
+      method: 'DELETE',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(rollbackSecond.status, 200);
+
+    const restoredFirst = await req(env, '/api/v1/lookup?phone=01055550001');
+    assert.equal(restoredFirst.data.name_ar, 'النسخة الأولى');
+
+    const rollbackFirst = await req(env, '/api/v1/admin/datasets/' + first.data.dataset_id, {
+      method: 'DELETE',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(rollbackFirst.status, 200);
+    const removed = await req(env, '/api/v1/lookup?phone=01055550001');
+    assert.equal(removed.data.found, false);
+  });
+
+  await t.test('13. Admin APK upload validates ZIP signature, SHA-256 and CORS headers', async () => {
+    const preflight = await worker.fetch(new Request('https://api.kashifshield.workers.dev/api/v1/admin/store/apps/upload', {
+      method: 'OPTIONS',
+      headers: { 'Access-Control-Request-Headers': 'content-type,x-admin-token,x-app-slug,x-app-version' },
+    }), env);
+    assert.equal(preflight.status, 204);
+    assert.match(preflight.headers.get('Access-Control-Allow-Headers') || '', /X-App-Slug/i);
+    assert.match(preflight.headers.get('Access-Control-Allow-Headers') || '', /X-App-Version/i);
+
+    const invalid = await req(env, '/api/v1/admin/store/apps/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/vnd.android.package-archive',
+        'X-Admin-Token': 'secret-admin-key-2026-prod',
+        'X-App-Slug': 'kashif-shield',
+        'X-App-Version': '2.9.0',
+      },
+      body: new Uint8Array([0, 1, 2, 3]),
+    });
+    assert.equal(invalid.status, 415);
+
+    const valid = await req(env, '/api/v1/admin/store/apps/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/vnd.android.package-archive',
+        'X-Admin-Token': 'secret-admin-key-2026-prod',
+        'X-App-Slug': 'kashif-shield',
+        'X-App-Version': '2.9.0',
+      },
+      body: new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]),
+    });
+    assert.equal(valid.status, 200);
+    assert.equal(valid.data.apk_r2_key, 'apks/kashif-shield-2.9.0.apk');
+    assert.equal(valid.data.apk_size_bytes, 6);
+    assert.match(valid.data.apk_sha256, /^[a-f0-9]{64}$/);
+  });
+
+  await t.test('14. Directory snapshot spans multiple immutable pages without truncation', async () => {
+    for (let i = 1; i <= 2001; i++) {
+      await env.DB.prepare(
+        "INSERT OR REPLACE INTO phone_records (phone, country, name_ar, category, dataset_id, updated_at) VALUES (?, 'EG', ?, 'business', 'pagination_fixture', ?)"
+      ).bind('ZZ' + String(i).padStart(8, '0'), 'سجل اختبار ' + i, Math.floor(Date.now() / 1000)).run();
+    }
+
+    const rebuilt = await req(env, '/api/v1/admin/datasets/rebuild-snapshot', {
+      method: 'POST',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: '{}',
+    });
+    assert.equal(rebuilt.status, 200);
+    assert.equal(rebuilt.data.snapshot.building, true);
+    const unauthorizedStep = await req(env, '/api/v1/admin/datasets/snapshot/next', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ snapshot_id: rebuilt.data.snapshot.snapshot_id }),
+    });
+    assert.equal(unauthorizedStep.status, 401);
+    const completedBuild = await finishSnapshot(env, rebuilt.data.snapshot);
+    assert.equal(completedBuild.published, true);
+    assert.ok(completedBuild.count >= 2001);
+    assert.equal(completedBuild.page_size, 2000);
+    assert.equal(completedBuild.page_count, Math.ceil(completedBuild.count / 2000));
+
+    const manifest = await req(env, '/api/v1/sync/delta?manifest=1');
+    assert.equal(manifest.status, 200);
+    assert.equal(manifest.data.count, completedBuild.count);
+    assert.equal(manifest.data.page_count, completedBuild.page_count);
+
+    const first = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=0');
+    assert.equal(first.status, 200);
+    assert.equal(first.data.records.length, 2000);
+
+    const second = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=1');
+    assert.equal(second.status, 200);
+    assert.equal(first.data.records.length + second.data.records.length, manifest.data.count);
+    assert.equal(second.data.page_index, 1);
+
+    const rebuiltAgain = await req(env, '/api/v1/admin/datasets/rebuild-snapshot', {
+      method: 'POST',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: '{}',
+    });
+    assert.equal(rebuiltAgain.status, 200);
+    assert.notEqual(rebuiltAgain.data.snapshot.snapshot_id, manifest.data.snapshot_id);
+    const completedAgain = await finishSnapshot(env, rebuiltAgain.data.snapshot);
+    assert.equal(completedAgain.published, true);
+    const oldSnapshotPage = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=1');
+    assert.equal(oldSnapshotPage.status, 200, 'in-flight clients can finish reading their immutable snapshot');
+
+  });
+
+  await t.test('15. Dataset import uses atomic multi-row D1 batches across statement groups', async () => {
+    const records = Array.from({ length: 13 }, (_, i) => ({
+      phone: '0107000' + String(i + 1).padStart(4, '0'),
+      name_ar: 'شركة اختبار ' + (i + 1),
+      category: 'business',
+      city: 'القاهرة',
+    }));
+    const uploaded = await req(env, '/api/v1/admin/datasets/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: JSON.stringify({
+        name: 'Atomic D1 batch fixture',
+        source: 'https://example.org/atomic-batch',
+        license: 'CC0 test fixture',
+        format: 'json',
+        records,
+      }),
+    });
+    assert.equal(uploaded.status, 200);
+    const stored = await env.DB.prepare(
+      'SELECT COUNT(*) AS total FROM phone_records WHERE dataset_id = ?'
+    ).bind(uploaded.data.dataset_id).first();
+    assert.equal(Number(stored.total), 13);
+    const completed = await finishSnapshot(env, uploaded.data.global_snapshot);
+    assert.equal(completed.published, true);
+    const lookup = await req(env, '/api/v1/lookup?phone=01070000013');
+    assert.equal(lookup.data.found, true);
   });
 });

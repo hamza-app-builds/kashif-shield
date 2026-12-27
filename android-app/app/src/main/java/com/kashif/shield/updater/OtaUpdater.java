@@ -29,7 +29,7 @@ import java.security.spec.X509EncodedKeySpec;
 import java.util.Locale;
 
 /**
- * Zero-Trust v2.8.0 In-App OTA Self-Updater:
+ * Zero-Trust v2.9.0 In-App OTA Self-Updater:
  *  1. Enforces HTTPS download URLs (never HTTP).
  *  2. Blocks version downgrades (requires versionCode > CURRENT_VERSION_CODE).
  *  3. REJECTS any update with missing, empty, or malformed SHA-256 checksum (fail-closed!).
@@ -39,8 +39,8 @@ import java.util.Locale;
  */
 public class OtaUpdater {
 
-    public static final int CURRENT_VERSION_CODE = 7;
-    public static final String CURRENT_VERSION_NAME = "2.8.0";
+    public static final int CURRENT_VERSION_CODE = 8;
+    public static final String CURRENT_VERSION_NAME = "2.9.0";
 
     public static class UpdateInfo {
         public boolean updateAvailable;

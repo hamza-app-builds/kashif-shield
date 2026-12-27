@@ -7,7 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 
 /**
- * Kashif Shield v2.8.0 — Android Security & Zero-Trust OTA Unit Verification Suite.
+ * Kashif Shield v2.9.0 — Android Security & Zero-Trust OTA Unit Verification Suite.
  * Runs directly on JVM in CI to prove:
  *  1. Empty/malformed SHA-256 updates are REJECTED (fail-closed)
  *  2. HTTP non-TLS updates are REJECTED
@@ -38,7 +38,7 @@ public class AndroidSecurityAuditTest {
     }
 
     public static void main(String[] args) throws Exception {
-        System.out.println("Running Kashif Shield v2.8.0 Android Security Audit Tests...");
+        System.out.println("Running Kashif Shield v2.9.0 Android Security Audit Tests...");
 
         // 1. Reject empty SHA-256
         OtaUpdater.UpdateInfo emptyHash = new OtaUpdater.UpdateInfo();
@@ -118,6 +118,32 @@ public class AndroidSecurityAuditTest {
                 "app/src/main/java/com/kashif/shield/data/SettingsStore.java")), StandardCharsets.UTF_8);
         assertTrue("SettingsStore encrypts Device Token via Android Keystore SecureTokenStore",
                 settings.contains("SecureTokenStore") && settings.contains("secureVault.getSecret(\"device_token\")"));
+
+        String localDb = new String(Files.readAllBytes(Paths.get(
+                "app/src/main/java/com/kashif/shield/data/KashifDbHelper.java")), StandardCharsets.UTF_8);
+        assertTrue("Cloud directory pages are staged separately and swapped atomically after complete sync",
+                localDb.contains("cloud_directory_staging")
+                        && localDb.contains("commitCloudDirectorySnapshot()")
+                        && localDb.contains("INSERT INTO cloud_directory_cache SELECT * FROM cloud_directory_staging")
+                        && mainAct.contains("db.commitCloudDirectorySnapshot();"));
+
+        String apiClient = new String(Files.readAllBytes(Paths.get(
+                "app/src/main/java/com/kashif/shield/data/CloudflareApiClient.java")), StandardCharsets.UTF_8);
+        assertTrue("CloudflareApiClient supports paged directory manifest and page requests",
+                apiClient.contains("fetchDeltaSyncManifest()")
+                        && apiClient.contains("fetchDeltaSyncPage(String snapshotId, int pageIndex)"));
+
+        assertTrue("Android stores a completed snapshot checkpoint to avoid repeat mobile-data downloads",
+                settings.contains("last_directory_snapshot_id")
+                        && mainAct.contains("prefs.setLastDirectorySnapshotId(snapshotId);"));
+
+        String gradle = new String(Files.readAllBytes(Paths.get("app/build.gradle")), StandardCharsets.UTF_8);
+        String ota = new String(Files.readAllBytes(Paths.get(
+                "app/src/main/java/com/kashif/shield/updater/OtaUpdater.java")), StandardCharsets.UTF_8);
+        assertTrue("v2.9.0 release version is aligned across Gradle and OTA updater",
+                gradle.contains("versionCode 8") && gradle.contains("versionName \"2.9.0\"")
+                        && ota.contains("CURRENT_VERSION_CODE = 8")
+                        && ota.contains("CURRENT_VERSION_NAME = \"2.9.0\""));
 
         System.out.println("==================================================");
         System.out.println("✅ ALL " + passed + " ANDROID SECURITY AUDIT TESTS PASSED!");
