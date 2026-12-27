@@ -848,4 +848,33 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.9.0 Security & AP
     assert.equal(oldSnapshotPage.status, 200, 'in-flight clients can finish reading their immutable snapshot');
 
   });
+
+  await t.test('15. Dataset import uses atomic multi-row D1 batches across statement groups', async () => {
+    const records = Array.from({ length: 13 }, (_, i) => ({
+      phone: '0107000' + String(i + 1).padStart(4, '0'),
+      name_ar: 'شركة اختبار ' + (i + 1),
+      category: 'business',
+      city: 'القاهرة',
+    }));
+    const uploaded = await req(env, '/api/v1/admin/datasets/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: JSON.stringify({
+        name: 'Atomic D1 batch fixture',
+        source: 'https://example.org/atomic-batch',
+        license: 'CC0 test fixture',
+        format: 'json',
+        records,
+      }),
+    });
+    assert.equal(uploaded.status, 200);
+    const stored = await env.DB.prepare(
+      'SELECT COUNT(*) AS total FROM phone_records WHERE dataset_id = ?'
+    ).bind(uploaded.data.dataset_id).first();
+    assert.equal(Number(stored.total), 13);
+    const completed = await finishSnapshot(env, uploaded.data.global_snapshot);
+    assert.equal(completed.published, true);
+    const lookup = await req(env, '/api/v1/lookup?phone=01070000013');
+    assert.equal(lookup.data.found, true);
+  });
 });
