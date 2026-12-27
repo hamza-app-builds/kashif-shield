@@ -564,7 +564,6 @@ async function handleAdminDatasetUpload(request, env) {
       r.address || '', r.website || '', r.email || '', r.verified ? 1 : 0,
       r.trust_score ?? 0.7, r.spam_score ?? 0, datasetId, now
     ).run();
-    await bumpDirectoryCacheVersion(env);
   }
 
   await env.DB.prepare(
@@ -646,7 +645,6 @@ async function handleAdminDeleteDataset(request, env, datasetId) {
       ).run();
       restored++;
     }
-    await bumpDirectoryCacheVersion(env);
   }
   await env.DB.prepare("UPDATE datasets SET status = 'rolled_back' WHERE id = ?").bind(datasetId).run();
   const snapshot = await publishCurrentDirectorySnapshot(env, datasetId, 'Directory after rollback');
