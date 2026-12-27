@@ -38,6 +38,12 @@ public class SettingsStore {
     public String getApiBaseUrl() { return sp.getString("api_base_url", ""); }
     public void setApiBaseUrl(String url) { sp.edit().putString("api_base_url", url == null ? "" : url.trim().replaceAll("/+$", "")).apply(); }
 
+    /** Last fully downloaded immutable public-directory snapshot; used to avoid repeat data usage. */
+    public String getLastDirectorySnapshotId() { return sp.getString("last_directory_snapshot_id", ""); }
+    public void setLastDirectorySnapshotId(String id) {
+        sp.edit().putString("last_directory_snapshot_id", id == null ? "" : id.trim()).apply();
+    }
+
     public String getUserPhone() { return sp.getString("user_phone", "+201000000001"); }
     public void setUserPhone(String phone) { sp.edit().putString("user_phone", phone).apply(); }
 
