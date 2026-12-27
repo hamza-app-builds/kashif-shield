@@ -5,6 +5,7 @@
   const state = { api: '', token: '', records: [], preview: null, sqliteDb: null, sqliteTables: [] };
   const SESSION_TOKEN = 'kashif_admin_token';
   const SESSION_API = 'kashif_admin_api';
+  const SESSION_SNAPSHOT = 'kashif_snapshot_build';
   const esc = (v) => String(v ?? '');
   function msg(id, text, kind='') { const el=$(id); el.textContent=text; el.className='message '+kind; }
   function apiUrl(path) { return state.api.replace(/\/+$/,'') + path; }
@@ -26,7 +27,7 @@
     $('session-info').textContent='جلسة مدير نشطة في علامة التبويب الحالية. المفتاح لا يُحفظ في التخزين الدائم.';
   }
   function logout() {
-    sessionStorage.removeItem(SESSION_TOKEN); sessionStorage.removeItem(SESSION_API);
+    sessionStorage.removeItem(SESSION_TOKEN); sessionStorage.removeItem(SESSION_API); sessionStorage.removeItem(SESSION_SNAPSHOT);
     state.token=''; state.api=''; state.records=[]; state.preview=null; setConnected(false);
     $('admin-app').classList.add('hidden'); $('login-panel').classList.remove('hidden'); $('logout').classList.add('hidden');
     $('admin-token').value=''; $('session-info').textContent='لا توجد جلسة مدير نشطة.';
@@ -54,6 +55,7 @@
   async function finishSnapshotBuild(started) {
     if(!started)return null;
     let current=started;
+    if(current.snapshot_id)sessionStorage.setItem(SESSION_SNAPSHOT,current.snapshot_id);
     while(current.building && !current.published) {
       const result=await api('/api/v1/admin/datasets/snapshot/next',{
         method:'POST',
@@ -64,6 +66,7 @@
         +(current.next_page||0)+'/'+(current.page_count||0)+' صفحة…');
     }
     if(!current.published)throw new Error(current.error||'لم تكتمل لقطة المزامنة؛ أعد المحاولة من زر إعادة البناء.');
+    sessionStorage.removeItem(SESSION_SNAPSHOT);
     return current;
   }
   function makeTable(headers, rows) {
@@ -184,7 +187,10 @@
   $('rebuild-snapshot').addEventListener('click',async()=>{
     if(!confirm('سيعيد الخادم إنشاء لقطة كاملة من قاعدة الأرقام الحالية لتوزيعها على جميع العملاء. متابعة؟'))return;
     try{
-      const d=await api('/api/v1/admin/datasets/rebuild-snapshot',{method:'POST',body:'{}'});
+      const pendingSnapshotId=sessionStorage.getItem(SESSION_SNAPSHOT);
+      const d=pendingSnapshotId
+        ? {snapshot:{snapshot_id:pendingSnapshotId,building:true,published:false}}
+        : await api('/api/v1/admin/datasets/rebuild-snapshot',{method:'POST',body:'{}'});
       const completed=await finishSnapshotBuild(d.snapshot);
       msg('dataset-message','تم تحديث حزمة المزامنة لجميع العملاء. السجلات المنشورة: '+(completed.count??0),'success');
     }catch(e){msg('dataset-message',e.message,'error');}
