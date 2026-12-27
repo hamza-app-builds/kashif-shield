@@ -962,11 +962,11 @@ async function handleAdminUploadAppFile(request, env) {
     return jsonResponse({ error: 'معرّف التطبيق أو رقم الإصدار غير صالح' }, 400);
   }
   const declaredLength = Number(request.headers.get('Content-Length') || 0);
-  if (declaredLength > 50 * 1024 * 1024) return jsonResponse({ error: 'الحد الأقصى لحجم APK هو 50 ميجابايت' }, 413);
+  if (declaredLength > 25 * 1024 * 1024) return jsonResponse({ error: 'الحد الأقصى لحجم APK هو 25 ميجابايت' }, 413);
 
   const bytes = new Uint8Array(await request.arrayBuffer());
-  if (bytes.length < 4 || bytes.length > 50 * 1024 * 1024) {
-    return jsonResponse({ error: 'حجم ملف APK غير صالح أو يتجاوز 50 ميجابايت' }, 400);
+  if (bytes.length < 4 || bytes.length > 25 * 1024 * 1024) {
+    return jsonResponse({ error: 'حجم ملف APK غير صالح أو يتجاوز 25 ميجابايت' }, 400);
   }
   // APK is a ZIP container. Reject obvious non-APK payloads before writing to R2.
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 0x03 || bytes[3] !== 0x04) {
