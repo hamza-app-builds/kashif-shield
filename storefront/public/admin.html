@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>لوحة إدارة كاشف شيلد</title>
   <link rel="stylesheet" href="./admin.css">
 </head>
@@ -42,7 +43,7 @@
       </section>
 
       <section id="view-datasets" class="view">
-        <div class="heading"><div><h2>مركز قواعد البيانات</h2><p class="muted">ارفع قاعدة من جهازك، افحصها، ثم اعتمد نشرها إلى قاعدة المنظومة ومزامنة العملاء.</p></div><button id="reload-datasets" class="btn secondary">تحديث القائمة</button></div>
+        <div class="heading"><div><h2>مركز قواعد البيانات</h2><p class="muted">ارفع قاعدة من جهازك، افحصها، ثم اعتمد نشرها إلى قاعدة المنظومة ومزامنة العملاء.</p></div><div class="actions"><button id="reload-datasets" class="btn secondary">تحديث القائمة</button><button id="rebuild-snapshot" class="btn primary">إعادة بناء حزمة المزامنة لكل العملاء</button></div></div>
         <article class="panel">
           <h3>رفع قاعدة جديدة</h3>
           <div class="notice">لا ترفع دفاتر جهات الاتصال الخاصة أو قواعد مسرّبة أو بيانات لا تملك حق استخدامها. يجب إدخال المصدر والترخيص قبل المعاينة والنشر. لا يُنشر الملف الأصلي للعملاء؛ تُنشر السجلات المقبولة فقط.</div>
