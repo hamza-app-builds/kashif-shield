@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kashif Shield v2.8.0 — Hardened APK Build & Signing Pipeline
+# Kashif Shield v2.9.0 — Hardened APK Build & Signing Pipeline
 # SECURITY POLICY:
 #  - ZERO hardcoded passwords or secrets in this script!
 #  - Production release builds (KASHIF_RELEASE_MODE=1) REQUIRE external signing credentials
@@ -15,8 +15,8 @@ SDK="${ANDROID_HOME:-/opt/android-sdk}"
 BUILD_TOOLS="$SDK/build-tools/35.0.0"
 PLATFORM_JAR="$SDK/platforms/android-35/android.jar"
 
-VERSION_CODE="7"
-VERSION_NAME="2.8.0"
+VERSION_CODE="8"
+VERSION_NAME="2.9.0"
 
 APP_DIR="$SCRIPT_DIR/app/src/main"
 OUT_DIR="$SCRIPT_DIR/build_out"
