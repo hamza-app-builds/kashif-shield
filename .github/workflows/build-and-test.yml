@@ -1,4 +1,4 @@
-name: Kashif Shield CI — Test, Harvest OSM & Build APK
+name: Kashif Shield CI — Production Security Tests & Signed APK
 
 on:
   push:
@@ -9,21 +9,21 @@ on:
 
 jobs:
   backend-tests:
-    name: Backend Cloudflare Workers Tests
+    name: Backend Production-Mode Security Tests (REQUIRE_DEVICE_AUTH=1)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Run Workers API Integration Tests (SQLite D1)
+      - name: Run Workers API & Security Audit Suite (SQLite D1)
         working-directory: backend
         run: node --test test/worker.test.js
       - name: Check Storefront JS Syntax
         run: node --check storefront/public/app.js
 
   harvest-and-build-apk:
-    name: Harvest Open Data & Build Android APK
+    name: Android Security Audit, Open Data & Signed APK
     needs: backend-tests
     runs-on: ubuntu-latest
     steps:
@@ -40,11 +40,35 @@ jobs:
       - name: Install Android SDK 35 Platform & Build Tools
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" || true
-      - name: Build & Sign Kashif Shield APK
+      - name: Verify Fail-Closed Signing & Build Kashif Shield APK
         working-directory: android-app
+        env:
+          KASHIF_KEYSTORE_B64: ${{ secrets.KASHIF_KEYSTORE_B64 }}
+          KASHIF_KEYSTORE_PASS: ${{ secrets.KASHIF_KEYSTORE_PASS }}
+          KASHIF_KEY_ALIAS: ${{ secrets.KASHIF_KEY_ALIAS }}
+          KASHIF_KEY_PASS: ${{ secrets.KASHIF_KEY_PASS }}
         run: |
           chmod +x build_apk.sh
-          ./build_apk.sh
+          if KASHIF_RELEASE_MODE=1 KASHIF_KEYSTORE_PATH="" ./build_apk.sh >/dev/null 2>&1; then
+            echo "ERROR: Release mode must fail closed without signing secrets!"
+            exit 1
+          fi
+          if [ -n "$KASHIF_KEYSTORE_B64" ]; then
+            echo "$KASHIF_KEYSTORE_B64" | base64 -d > /tmp/kashif-prod.keystore
+            trap 'rm -f /tmp/kashif-prod.keystore' EXIT
+            KASHIF_RELEASE_MODE=1 KASHIF_KEYSTORE_PATH=/tmp/kashif-prod.keystore ./build_apk.sh
+          else
+            ./build_apk.sh
+          fi
+      - name: Run Android Zero-Trust OTA & Security Audit Unit Tests
+        working-directory: android-app
+        run: |
+          mkdir -p build_out/test_classes
+          javac -source 11 -target 11 -encoding UTF-8 \
+            -classpath "$ANDROID_HOME/platforms/android-35/android.jar:build_out/obj" \
+            -d build_out/test_classes tests/AndroidSecurityAuditTest.java
+          java -cp "build_out/test_classes:build_out/obj:$ANDROID_HOME/platforms/android-35/android.jar" \
+            AndroidSecurityAuditTest
       - name: Upload Signed APK Artifact
         uses: actions/upload-artifact@v4
         with:

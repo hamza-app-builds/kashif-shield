@@ -68,7 +68,7 @@ public class FamilyGuardianForegroundService extends Service {
 
     private void pollFamilyAlerts() {
         SettingsStore prefs = new SettingsStore(this);
-        CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl());
+        CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
         if (!api.isConfigured()) return;
 
         try {
@@ -101,13 +101,14 @@ public class FamilyGuardianForegroundService extends Service {
 
     private void sendRemoteHangupCommandAsync(String alertId, String callerPhone) {
         SettingsStore prefs = new SettingsStore(this);
-        CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl());
+        CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
         if (!api.isConfigured() || alertId == null) return;
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
                 JSONObject b = new JSONObject();
                 b.put("alert_id", alertId);
                 b.put("command", "HANGUP_AND_BLOCK");
+                b.put("command_id", alertId + ":HANGUP_AND_BLOCK");
                 api.post("/api/v1/family/command", b);
                 if (callerPhone != null && !callerPhone.isEmpty()) {
                     KashifDbHelper.getInstance(this).blockNumber(callerPhone, "تم الحظر عن بُعد عبر إشعار درع العائلة");

@@ -42,23 +42,47 @@ export async function handleTelegramWebhook(request, env) {
 
   let replyText = '';
   const inlineButtons = [
-    [{ text: '⬇️ تحميل كاشف شيلد v2.7.0 مجاناً (APK)', url: storeUrl }],
+    [{ text: '⬇️ تحميل كاشف شيلد v2.8.0 مجاناً (APK)', url: storeUrl }],
     [{ text: '📤 شارك البوت والتطبيق مع أصحابك', url: `https://t.me/share/url?url=${encodeURIComponent(storeUrl)}&text=${botShareText}` }],
   ];
 
   const defaultCountry = env.DEFAULT_COUNTRY || 'EG';
 
-  if (text === '/start' || text === '/help') {
+  // Zero-Cost Telegram Native SIM Verification: msg.contact where user_id === from.id
+  if (msg.contact && msg.contact.phone_number) {
+    if (msg.from?.id && msg.contact.user_id && String(msg.contact.user_id) !== String(msg.from.id)) {
+      replyText = '❌ مرفوض — يجب مشاركة رقم هاتفك الشخصي أنت فقط من زر «مشاركة رقمي للتحقق».';
+    } else {
+      const norm = normalizePhone(msg.contact.phone_number, defaultCountry);
+      if (!norm) {
+        replyText = '❌ تعذر قراءة رقم الهاتف — حاول مرة أخرى.';
+      } else {
+        const now = nowSec();
+        await env.DB.prepare(
+          `INSERT INTO phone_accounts (phone, primary_device_id, telegram_chat_id, telegram_user_id, verified_at, updated_at)
+           VALUES (?, 'telegram_linked', ?, ?, ?, ?)
+           ON CONFLICT(phone) DO UPDATE SET
+             telegram_chat_id = excluded.telegram_chat_id,
+             telegram_user_id = excluded.telegram_user_id,
+             updated_at = excluded.updated_at`
+        )
+          .bind(norm.phone, String(chatId), String(msg.from?.id || chatId), now, now)
+          .run();
+        replyText = `✅ تم ربط وتوثيق رقمك \`${norm.phone}\` بنجاح!\nيمكنك الآن طلب كود OTP من داخل تطبيق كاشف شيلد وسيصلك فوراً هنا مجاناً.`;
+      }
+    }
+  } else if (text === '/start' || text === '/help' || text === '/verify') {
     replyText = [
-      '🛡️ *أهلاً بك في بوت كاشف شيلد v2.7.0 — Kashif Shield*',
+      '🛡️ *أهلاً بك في بوت كاشف شيلد v2.8.0 — Kashif Shield*',
       '',
       '*الأوامر المتاحة الآن مجاناً:*',
       '1️⃣ أرسل أي *رقم هاتف* مباشرة (مثل `19623` أو `010xxxxxxxx`) لكشف الهوية والتسميات وتحذير النصب.',
       '2️⃣ `/search صيدلية` — البحث بالاسم أو المدينة أو التصنيف.',
       '3️⃣ `/report 010xxxxxxxx نصاب بنك` — الإبلاغ الفوري عن رقم احتيال أو إزعاج.',
       '4️⃣ `/business 010xxxxxxxx | اسم النشاط | القاهرة` — إضافة نشاطك التجاري للمراجعة والتوثيق.',
-      '5️⃣ `/myname 010xxxxxxxx | اسمك الصحيح` — تسجيل اسمك الرسمي.',
-      '6️⃣ `/unlist 010xxxxxxxx` — إخفاء رقمك وحماية خصوصيتك فوراً.',
+      '5️⃣ `/myname 010xxxxxxxx | اسمك الصحيح` — تسجيل اسمك الرسمي (بعد توثيق رقمك).',
+      '6️⃣ `/unlist 010xxxxxxxx` — إخفاء رقمك وحماية خصوصيتك.',
+      '7️⃣ `/verify` — شارك جهة اتصالك لتوثيق ملكية رقمك واستلام أكواد OTP مجاناً 100%.',
       '',
       '🔥 حمّل تطبيق الأندرويد لفتح *جميع التسميات + نوتس AI للمكالمات + درع العائلة + نغمات الإنذار المخصصة*!',
     ].join('\n');
@@ -130,14 +154,22 @@ export async function handleTelegramWebhook(request, env) {
     if (!norm || isJunkOrProfane(myName)) {
       replyText = '❌ الصيغة الصحيحة:\n`/myname 010xxxxxxxx | اسمك الصحيح`';
     } else {
-      const { carrier, city } = inferCarrierAndCity(norm.phone);
-      await env.DB.prepare(
-        `INSERT INTO phone_records (phone, country, name_ar, name_en, category, carrier, city, verified, trust_score, spam_score, unlisted, dataset_id, updated_at)
-         VALUES (?, ?, ?, ?, 'personal', ?, ?, 0, 0.9, 0, 0, 'telegram_self', ?)
-         ON CONFLICT(phone) DO UPDATE SET name_ar = excluded.name_ar, name_en = excluded.name_en, unlisted = 0, updated_at = excluded.updated_at`
-      ).bind(norm.phone, norm.country, myName, myName, carrier, city, nowSec()).run();
-      if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${norm.phone}`);
-      replyText = `✅ تم تسجيل اسمك *«${myName}»* للرقم \`${norm.phone}\` بنجاح!`;
+      const verifiedOwner = await env.DB.prepare(
+        `SELECT telegram_user_id FROM phone_accounts WHERE phone = ?`
+      ).bind(norm.phone).first();
+      const tgUid = String(msg.from?.id || chatId);
+      if (!verifiedOwner || verifiedOwner.telegram_user_id !== tgUid) {
+        replyText = `🔐 لحماية خصوصيتك، يجب توثيق ملكية الرقم \`${norm.phone}\` أولاً بمشاركة جهة اتصالك مع البوت (/verify) قبل تعديل الاسم.`;
+      } else {
+        const { carrier, city } = inferCarrierAndCity(norm.phone);
+        await env.DB.prepare(
+          `INSERT INTO phone_records (phone, country, name_ar, name_en, category, carrier, city, verified, trust_score, spam_score, unlisted, dataset_id, updated_at)
+           VALUES (?, ?, ?, ?, 'personal', ?, ?, 0, 0.9, 0, 0, 'telegram_self', ?)
+           ON CONFLICT(phone) DO UPDATE SET name_ar = excluded.name_ar, name_en = excluded.name_en, unlisted = 0, updated_at = excluded.updated_at`
+        ).bind(norm.phone, norm.country, myName, myName, carrier, city, nowSec()).run();
+        if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${norm.phone}`);
+        replyText = `✅ تم تسجيل اسمك *«${myName}»* للرقم \`${norm.phone}\` بنجاح!`;
+      }
     }
   } else if (text.startsWith('/unlist ')) {
     const norm = normalizePhone(text.slice(8).trim(), defaultCountry);
@@ -145,17 +177,30 @@ export async function handleTelegramWebhook(request, env) {
       replyText = '❌ الصيغة الصحيحة: `/unlist 010xxxxxxxx`';
     } else {
       const now = nowSec();
-      await env.DB.prepare(
-        `INSERT INTO phone_records (phone, country, unlisted, dataset_id, updated_at)
-         VALUES (?, ?, 1, 'telegram_unlist', ?)
-         ON CONFLICT(phone) DO UPDATE SET unlisted = 1, updated_at = excluded.updated_at`
-      ).bind(norm.phone, norm.country, now).run();
-      await env.DB.prepare(
-        `INSERT INTO moderation_submissions (id, submission_type, phone, notes, submitted_by, source_channel, status, reviewed_at, created_at)
-         VALUES (?, 'removal', ?, 'طلب إخفاء رقم عبر تيليجرام', ?, 'telegram', 'approved', ?, ?)`
-      ).bind(makeId('rem'), norm.phone, senderTag, now, now).run();
-      if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${norm.phone}`);
-      replyText = `🔒 تم إخفاء الرقم \`${norm.phone}\` من نتائج البحث فوراً احتراماً لخصوصيتك.`;
+      const verifiedOwner = await env.DB.prepare(
+        `SELECT telegram_user_id FROM phone_accounts WHERE phone = ?`
+      ).bind(norm.phone).first();
+      const tgUid = String(msg.from?.id || chatId);
+      if (verifiedOwner && verifiedOwner.telegram_user_id === tgUid) {
+        await env.DB.prepare(
+          `INSERT INTO phone_records (phone, country, unlisted, dataset_id, updated_at)
+           VALUES (?, ?, 1, 'telegram_unlist', ?)
+           ON CONFLICT(phone) DO UPDATE SET unlisted = 1, updated_at = excluded.updated_at`
+        ).bind(norm.phone, norm.country, now).run();
+        await env.DB.prepare(
+          `INSERT INTO moderation_submissions (id, submission_type, phone, notes, submitted_by, source_channel, status, reviewed_at, created_at)
+           VALUES (?, 'removal', ?, 'طلب إخفاء رقم موثّق عبر تيليجرام', ?, 'telegram', 'approved', ?, ?)`
+        ).bind(makeId('rem'), norm.phone, senderTag, now, now).run();
+        if (env.LOOKUP_CACHE) await env.LOOKUP_CACHE.delete(`lookup:${norm.phone}`);
+        replyText = `🔒 تم إخفاء الرقم \`${norm.phone}\` من نتائج البحث فوراً احتراماً لخصوصيتك.`;
+      } else {
+        const reqId = makeId('rem');
+        await env.DB.prepare(
+          `INSERT INTO moderation_submissions (id, submission_type, phone, notes, submitted_by, source_channel, status, created_at)
+           VALUES (?, 'removal', ?, 'طلب إخفاء بانتظار التحقق من الملكية عبر تيليجرام', ?, 'telegram', 'pending', ?)`
+        ).bind(reqId, norm.phone, senderTag, now).run();
+        replyText = `🔐 تم تسجيل طلب إخفاء الرقم \`${norm.phone}\` للمراجعة (\`${reqId}\`). للإخفاء الفوري شارك جهة اتصالك أولاً لإثبات ملكية الرقم (/verify).`;
+      }
     }
   } else if (/\d{3,}/.test(text)) {
     const norm = normalizePhone(text, defaultCountry);

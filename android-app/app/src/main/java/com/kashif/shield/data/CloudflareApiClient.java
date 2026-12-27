@@ -12,17 +12,19 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Kashif Shield v2.6.0 Cloudflare Workers Edge HTTP Client.
- * Supports Bearer device auth, real Unlist API, Profile registration, Scam reports,
- * Business submissions, Name/City/Category directory search, and Family Push Token sync.
+ * Kashif Shield v2.8.0 Cloudflare Workers Edge HTTP Client.
+ * Unified authenticated client: ALWAYS passes the Keystore-encrypted Device Bearer Token
+ * via CloudflareApiClient.fromPrefs(prefs). Supports verified OTP auth, rotating Refresh
+ * Tokens, Session Revocation, Family Shield BOLA-protected APIs, and Directory Search.
  */
 public class CloudflareApiClient {
 
     private final String baseUrl;
     private final String bearerToken;
 
-    public CloudflareApiClient(String baseUrl) {
-        this(baseUrl, "");
+    public static CloudflareApiClient fromPrefs(SettingsStore prefs) {
+        if (prefs == null) return new CloudflareApiClient("", "");
+        return new CloudflareApiClient(prefs.getApiBaseUrl(), prefs.getDeviceToken());
     }
 
     public CloudflareApiClient(String baseUrl, String bearerToken) {
@@ -36,11 +38,46 @@ public class CloudflareApiClient {
                 || baseUrl.startsWith("http://10.0.2.2"));
     }
 
-    public JSONObject registerDeviceAuth(String phone, String deviceId) throws Exception {
+    public boolean hasAuthToken() {
+        return !bearerToken.isEmpty();
+    }
+
+    public JSONObject requestOtp(String phone, String deviceId, String channel) throws Exception {
         JSONObject body = new JSONObject();
         body.put("phone", phone);
         body.put("device_id", deviceId);
-        return post("/api/v1/auth/register", body);
+        body.put("channel", channel == null ? "telegram" : channel);
+        return post("/api/v1/auth/otp/request", body);
+    }
+
+    public JSONObject verifyOtp(String phone, String deviceId, String otpId, String otpCode) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("phone", phone);
+        body.put("device_id", deviceId);
+        body.put("otp_id", otpId);
+        body.put("otp_code", otpCode);
+        return post("/api/v1/auth/otp/verify", body);
+    }
+
+    public JSONObject refreshSession(String refreshToken, String deviceId) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("refresh_token", refreshToken);
+        body.put("device_id", deviceId);
+        return post("/api/v1/auth/refresh", body);
+    }
+
+    public JSONObject revokeSession(String sessionId, boolean revokeAll) throws Exception {
+        JSONObject body = new JSONObject();
+        if (revokeAll) {
+            body.put("revoke_all", true);
+        } else if (sessionId != null && !sessionId.isEmpty()) {
+            body.put("session_id", sessionId);
+        }
+        return post("/api/v1/auth/sessions/revoke", body);
+    }
+
+    public JSONObject listSessions() throws Exception {
+        return get("/api/v1/auth/sessions");
     }
 
     public JSONObject get(String pathAndQuery) throws Exception {

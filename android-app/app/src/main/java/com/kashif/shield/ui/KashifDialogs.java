@@ -179,7 +179,7 @@ public class KashifDialogs {
                     String name = nameEt.getText().toString().trim();
                     prefs.setUserPhone(phone);
                     prefs.setUserName(name);
-                    CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl(), prefs.getDeviceToken());
+                    CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
                     if (!api.isConfigured()) {
                         Toast.makeText(act, "تم الحفظ محلياً (اربط Cloudflare لمزامنته عالمياً)", Toast.LENGTH_LONG).show();
                         return;
@@ -213,7 +213,7 @@ public class KashifDialogs {
                     String reason = reasonEt.getText().toString().trim();
                     if (phone.isEmpty()) return;
                     KashifDbHelper.getInstance(act).blockNumber(phone, reason.isEmpty() ? "بلاغ نصب" : reason);
-                    CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl(), prefs.getDeviceToken());
+                    CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
                     if (!api.isConfigured()) {
                         Toast.makeText(act, "✅ تم حظر الرقم محلياً بنجاح!", Toast.LENGTH_LONG).show();
                         return;
@@ -247,7 +247,7 @@ public class KashifDialogs {
         new AlertDialog.Builder(act)
                 .setView(wrapScroll(act, box))
                 .setPositiveButton("📤 إرسال للمراجعة والتوثيق", (d, w) -> {
-                    CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl(), prefs.getDeviceToken());
+                    CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
                     if (!api.isConfigured()) {
                         Toast.makeText(act, "اربط رابط Cloudflare API أولاً لإرسال طلب التوثيق للوحة الإدارة", Toast.LENGTH_LONG).show();
                         return;
@@ -287,7 +287,7 @@ public class KashifDialogs {
                 .setView(wrapScroll(act, box))
                 .setPositiveButton("🔒 تأكيد الإخفاء الفوري", (d, w) -> {
                     String phone = phoneEt.getText().toString().trim();
-                    CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl(), prefs.getDeviceToken());
+                    CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
                     if (!api.isConfigured()) {
                         Toast.makeText(act, "أدخل رابط Cloudflare API أولاً ليتم إرسال طلب الإخفاء للخادم فعلياً", Toast.LENGTH_LONG).show();
                         return;
@@ -333,7 +333,7 @@ public class KashifDialogs {
             if (shown == 0) sb.append("لا توجد نتائج أوفلاين مطابقة.\n");
             outTv.setText(sb.toString());
 
-            CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl(), prefs.getDeviceToken());
+            CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
             if (api.isConfigured()) {
                 BG.execute(() -> {
                     try {

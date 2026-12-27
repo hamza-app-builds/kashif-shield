@@ -1,6 +1,8 @@
 # Secrets & Signing Keys (NEVER commit private signing keys or env secrets)
 *.keystore
 *.jks
+*.idsig
+.local-signing.env
 .env
 .env.*
 .dev.vars

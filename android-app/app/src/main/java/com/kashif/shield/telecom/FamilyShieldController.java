@@ -27,6 +27,8 @@ public class FamilyShieldController {
 
     private static final ScheduledExecutorService POLL_EXEC = Executors.newSingleThreadScheduledExecutor();
     private static ScheduledFuture<?> activePollTask;
+    private static final java.util.Set<String> EXECUTED_COMMAND_KEYS =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 
     @SuppressWarnings("MissingPermission")
     public static boolean endActiveCallNow(Context ctx) {
@@ -57,8 +59,8 @@ public class FamilyShieldController {
         rec.createdAt = System.currentTimeMillis();
         db.saveFamilyAlert(rec);
 
-        // Relay to Cloudflare Workers -> Guardians
-        CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl());
+        // Relay to Cloudflare Workers -> Guardians using unified authenticated Bearer client!
+        CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
         if (!api.isConfigured()) return;
 
         POLL_EXEC.execute(() -> {
@@ -77,7 +79,7 @@ public class FamilyShieldController {
         stopCommandPolling();
         SettingsStore prefs = new SettingsStore(ctx);
         if (!prefs.isProtectedDevice()) return;
-        CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl());
+        CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
         if (!api.isConfigured()) return;
 
         activePollTask = POLL_EXEC.scheduleAtFixedRate(() -> {
@@ -94,9 +96,10 @@ public class FamilyShieldController {
                 for (int i = 0; i < cmds.length(); i++) {
                     JSONObject c = cmds.optJSONObject(i);
                     if (c == null) continue;
+                    String alertId = c.optString("id", "");
                     String cmd = c.optString("remote_command", "");
                     String scammer = c.optString("caller_phone", ActiveCallState.getActivePhone());
-                    executeRemoteCommand(ctx, cmd, scammer, prefs.getGuardianName());
+                    executeRemoteCommandOnce(ctx, alertId + ":" + cmd, cmd, scammer, prefs.getGuardianName());
                 }
             } catch (Exception ignored) {}
         }, 1, 2, TimeUnit.SECONDS);
@@ -107,6 +110,24 @@ public class FamilyShieldController {
             activePollTask.cancel(false);
             activePollTask = null;
         }
+    }
+
+    /**
+     * Idempotent remote command executor: guarantees that a duplicate HANGUP_AND_BLOCK
+     * command (whether delivered via FCM + polling simultaneously or retried) executes ONCE.
+     */
+    public static boolean executeRemoteCommandOnce(Context ctx, String commandKey, String command, String callerPhone, String guardianName) {
+        if (commandKey != null && !commandKey.isEmpty()) {
+            if (!EXECUTED_COMMAND_KEYS.add(commandKey)) {
+                return false;
+            }
+            if (EXECUTED_COMMAND_KEYS.size() > 256) {
+                EXECUTED_COMMAND_KEYS.clear();
+                EXECUTED_COMMAND_KEYS.add(commandKey);
+            }
+        }
+        executeRemoteCommand(ctx, command, callerPhone, guardianName);
+        return true;
     }
 
     public static void executeRemoteCommand(Context ctx, String command, String callerPhone, String guardianName) {

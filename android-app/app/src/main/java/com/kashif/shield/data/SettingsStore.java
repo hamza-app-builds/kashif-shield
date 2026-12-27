@@ -16,9 +16,23 @@ public class SettingsStore {
     public static final String REC_OFF = "OFF";
 
     private final SharedPreferences sp;
+    private final SecureTokenStore secureVault;
 
     public SettingsStore(Context ctx) {
-        this.sp = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        Context appCtx = ctx.getApplicationContext();
+        this.sp = appCtx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        this.secureVault = new SecureTokenStore(appCtx);
+        migrateLegacyPlaintextTokenIfPresent();
+    }
+
+    private void migrateLegacyPlaintextTokenIfPresent() {
+        if (sp.contains("device_token")) {
+            String legacy = sp.getString("device_token", "");
+            if (legacy != null && !legacy.isEmpty() && secureVault.getSecret("device_token").isEmpty()) {
+                secureVault.putSecret("device_token", legacy);
+            }
+            sp.edit().remove("device_token").apply();
+        }
     }
 
     public String getApiBaseUrl() { return sp.getString("api_base_url", ""); }
@@ -63,8 +77,19 @@ public class SettingsStore {
     public boolean isBiometricLockEnabled() { return sp.getBoolean("biometric_lock", false); }
     public void setBiometricLockEnabled(boolean v) { sp.edit().putBoolean("biometric_lock", v).apply(); }
 
-    public String getDeviceToken() { return sp.getString("device_token", ""); }
-    public void setDeviceToken(String t) { sp.edit().putString("device_token", t == null ? "" : t).apply(); }
+    public String getDeviceToken() { return secureVault.getSecret("device_token"); }
+    public void setDeviceToken(String t) { secureVault.putSecret("device_token", t); }
+
+    public String getRefreshToken() { return secureVault.getSecret("refresh_token"); }
+    public void setRefreshToken(String t) { secureVault.putSecret("refresh_token", t); }
+
+    public String getSessionId() { return secureVault.getSecret("session_id"); }
+    public void setSessionId(String id) { secureVault.putSecret("session_id", id); }
+
+    public void clearAuthSession() { secureVault.clearAllSecrets(); }
+
+    public boolean isDemoModeEnabled() { return sp.getBoolean("demo_mode_enabled", false); }
+    public void setDemoModeEnabled(boolean v) { sp.edit().putBoolean("demo_mode_enabled", v).apply(); }
 
     public String getCustomAlarmUri(int role) { return sp.getString("custom_alarm_uri_" + role, ""); }
     public void setCustomAlarmUri(int role, String uri) { sp.edit().putString("custom_alarm_uri_" + role, uri == null ? "" : uri).apply(); }

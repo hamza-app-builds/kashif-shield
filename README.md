@@ -1,14 +1,16 @@
-# 🛡️ كاشف شيلد — Kashif Shield v2.7.0 (Security Hardened)
+# 🛡️ كاشف شيلد — Kashif Shield v2.8.0 (Identity, Keystore & Zero-Trust OTA)
 
-منظومة متكاملة **مجانية التشغيل على الباقة المجانية لـ Cloudflare (\$0 عند البداية)** ومؤمّنة بمبدأ **Fail-Closed & BOLA Ownership**:
-1. **تطبيق أندرويد `v2.7.0` (`android-app/`)**:
-   - **أمان مشدّد:** إجبار HTTPS (`usesCleartextTraffic=false`)، إيقاف ADB Backup (`allowBackup=false`)، توثيق الجهاز بتوكن `HMAC-SHA256`، وفحص سلامة **`SHA-256`** للتحديثات (OTA) والنماذج المحمّلة.
+منظومة متكاملة **مجانية التشغيل على الباقة المجانية لـ Cloudflare (\$0 عند البداية)** ومؤمّنة بمبدأ **Verified OTP Identity + Keystore Vault + Zero-Trust OTA + Fail-Closed BOLA**:
+1. **تطبيق أندرويد `v2.8.0` (`android-app/`)**:
+   - **أمان وهوية مشدّدة:** توثيق رقم الهاتف بكود **OTP** (مجاني عبر تيليجرام)، تخزين التوكن ورمز التحديث مشفّراً في **Android Keystore (`AES-256-GCM`)**، توحيد عميل API (`CloudflareApiClient.fromPrefs`) لتمرير التوكن في 100% من طلبات درع العائلة والخصوصية، إجبار HTTPS (`usesCleartextTraffic=false`)، إيقاف ADB Backup (`allowBackup=false`)، وإزالة البيانات التجريبية التلقائية (وضع العرض اختياري فقط).
+   - **تحديث ذاتي Zero-Trust OTA (`OtaUpdater`):** يرفض أي تحديث ببصمة `SHA-256` فارغة أو غير صالحة، يمنع الرجوع لإصدار أقدم (Downgrade Protection)، ويتحقق من تطابق **شهادة توقيع الـ APK** مع التطبيق المثبت قبل السماح بالتثبيت.
+   - **توقيع إنتاجي نظيف (`build_apk.sh`):** بدون أي كلمات مرور ثابتة في الكود؛ يدعم متغيرات البيئة / GitHub Secrets (`KASHIF_RELEASE_MODE=1`) لبناء الإنتاج بشهادة دائمة.
    - **كاشف المتصل الأوفلاين/السحابي (`161+` سجل عربي موثق مدمج) + شاشة اتصال بديلة (`KashifInCallService`):** سجل مكالماتك الحقيقي مع **أيقونة النوتس 📝** والبحث بالاسم والمدينة والتصنيف.
-   - **محرك تسجيل المكالمات ثنائي الطرف (`AudioSignalDspEngine` + `OemRecorderWatcher`):** التقاط 16kHz PCM مع تعطيل `AEC` ومضخّم `+18 dB AGC` والتبديل التلقائي عند الصمت + مراقبة مسجل النظام المدمج لسامسونج وشاومي وأوبو *(ملحوظة شفافة: جودة تسجيل الطرف الثاني تعتمد على هاردوير كل جهاز ويجب التحقق منها ميدانياً عبر معالج المعايرة المدمج)*.
-   - **الذكاء الاصطناعي المحلي (شفافية كاملة):** المحرك الاستخراجي العربي (استخراج الأرقام المنطوقة والمبالغ والمواعيد + فخ الـ OTP + محاسب الـ SMS أوفلاين + `Android Offline SpeechRecognizer`) يعمل مباشرةً، بينما جسر **Whisper.cpp / Llama.cpp (`C++/JNI`)** جاهز ويتطلب تجميع `.so` عبر **Android NDK** لتحقيق تفريغ وتلخيص عصبي كامل.
-   - **درع الحماية العائلية + 3 نغمات إنذار مخصصة + قفل البصمة + خزنة `AES-256-GCM` + معالج صلاحيات عربي + سياسة خصوصية + وضع كبار السن**.
+   - **محرك تسجيل المكالمات ثنائي الطرف (`AudioSignalDspEngine` + `OemRecorderWatcher`):** التقاط 16kHz PCM مع تعطيل `AEC` ومضخّم `+18 dB AGC` والتبديل التلقائي عند الصمت + مراقبة مسجل النظام المدمج *(ملحوظة شفافة: جودة تسجيل الطرف الثاني تعتمد على هاردوير كل جهاز ويجب التحقق منها ميدانياً على أجهزة حقيقية قبل الإعلان عن دعم كل موديل)*.
+   - **الذكاء الاصطناعي المحلي (شفافية كاملة):** المحرك الاستخراجي العربي (استخراج الأرقام المنطوقة والمبالغ والمواعيد + فخ الـ OTP + محاسب الـ SMS أوفلاين + `Android Offline SpeechRecognizer`) يعمل مباشرةً، بينما تجميع مكتبات **Whisper.cpp / Llama.cpp (`.so`)** عبر **Android NDK** مخطط للإصدار `v2.9.0`.
+   - **درع الحماية العائلية (مع منع تكرار أمر القطع Idempotency) + 3 نغمات إنذار مخصصة + قفل البصمة + خزنة `AES-256-GCM` + معالج صلاحيات عربي + سياسة خصوصية + وضع كبار السن**.
 2. **خادم Cloudflare Workers + D1 + KV + R2 (`backend/`):**
-   - مصادقة إلزامية (`REQUIRE_DEVICE_AUTH = "1"`) بدون أي مفاتيح افتراضية (`Fail-Closed 503`)، وتحقق ملكية `BOLA/IDOR` على جميع مسارات العائلة والخصوصية، ومسار التظلّم للأبرياء (`/api/v1/disputes/appeal`)، وخريطة الاحتيال العربية المجهّلة (`/api/v1/scam-map`)، وبوت تيليجرام التفاعلي الكامل.
+   - مصادقة إلزامية (`REQUIRE_DEVICE_AUTH = "1"`) بتحقق **OTP** حقيقي (رفض التسجيل غير الموثق بـ `403`)، جلسات قابلة للإلغاء الفوري (`/api/v1/auth/sessions/revoke`) مع تدوير `Refresh Token`، بدون أي مفاتيح افتراضية (`Fail-Closed 503`)، وتحقق ملكية `BOLA/IDOR` على جميع مسارات العائلة والخصوصية، ومسار التظلّم للأبرياء (`/api/v1/disputes/appeal`)، وخريطة الاحتيال العربية المجهّلة (`/api/v1/scam-map`)، وبوت تيليجرام التفاعلي مع ربط رقم الهاتف الموثق.
 3. **متجر Cloudflare Pages الرسمي ولوحة المراجعة والإحصائيات (`storefront/`):** محمي بالكامل ضد `XSS` (`escapeHtml` + `CSP`).
 4. **محرك تجميع البيانات المفتوحة (`data-pipeline/`).**
 
@@ -18,8 +20,8 @@
 
 ```text
 kashif-shield/
-├── android-app/          # كود الأندرويد الكامل + build_apk.sh + ملف الـ APK الموقّع
-├── backend/              # Cloudflare Workers + D1 + KV + R2 API + اختبارات آلية
+├── android-app/          # كود الأندرويد الكامل + build_apk.sh + اختبارات الأمان الجافا
+├── backend/              # Cloudflare Workers + D1 + KV + R2 API + اختبارات الإنتاج (REQUIRE_DEVICE_AUTH=1)
 ├── storefront/public/    # موقع متجر Cloudflare Pages + لوحة رفع قواعد البيانات
 └── data-pipeline/        # محرك جمع البيانات المفتوحة وتوليد kashif_seed.db
 ```
@@ -40,6 +42,7 @@ npx wrangler r2 bucket create kashif-shield-assets
 ```bash
 npx wrangler d1 execute kashif-shield-db --remote --file=./migrations/0001_schema.sql
 npx wrangler d1 execute kashif-shield-db --remote --file=./migrations/0002_moderation_and_push.sql
+npx wrangler d1 execute kashif-shield-db --remote --file=./migrations/0003_auth_otp_and_sessions.sql
 npx wrangler secret put ADMIN_TOKEN
 npx wrangler secret put JWT_SECRET
 npx wrangler deploy

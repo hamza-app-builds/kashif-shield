@@ -89,7 +89,7 @@ public class MainActivity extends Activity {
         UiFactory.applyAppearanceFromPrefs(this);
 
         db.purgeExpiredNotes(prefs.getNotesRetentionDays());
-        seedInitialDemoNoteIfEmpty();
+        // Production clean-start: NEVER inject fake demo notes or fake bank SMS automatically!
 
         buildRootLayout();
         renderTab(0);
@@ -98,16 +98,17 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void seedInitialDemoNoteIfEmpty() {
-        if (!db.askMyCallsSearch("").isEmpty()) return;
+    /**
+     * Explicit opt-in Demo Mode only — triggered manually by user in Settings, never on startup.
+     */
+    private void loadOptInDemoModeData() {
+        prefs.setDemoModeEnabled(true);
         CallSummarizerAi.CallSummaryResult sample = CallSummarizerAi.summarizeTranscript(
                 "أهلاً يا بشمهندس، اتفقنا على صيانة التكييف يوم الخميس الساعة 5 مساءً بتكلفة 850 جنيه. ولو محتاج الفني كلمه على رقم زيرو عشرة تسعة تسعة تمانية تمانية سبعة سبعة ستة ستة.");
-        db.saveCallNote("+201099887766", "مهندس أحمد للتكييفات", sample, "", false);
-
-        if (db.getRecentSms(1).isEmpty()) {
-            SmsAndOtpReceiver.processIncomingSms(this, "VodafoneCash", "تم استلام مبلغ 2500 جنيه على محفظة فودافون كاش بنجاح.");
-            SmsAndOtpReceiver.processIncomingSms(this, "InstaPay", "تم خصم مبلغ 450 جنيه تحويل إنستاباي إلى متجر النور.");
-        }
+        db.saveCallNote("+201099887766", "مهندس أحمد للتكييفات (عرض تجريبي)", sample, "", false);
+        SmsAndOtpReceiver.processIncomingSms(this, "VodafoneCash", "تم استلام مبلغ 2500 جنيه على محفظة فودافون كاش بنجاح.");
+        SmsAndOtpReceiver.processIncomingSms(this, "InstaPay", "تم خصم مبلغ 450 جنيه تحويل إنستاباي إلى متجر النور.");
+        Toast.makeText(this, "🧪 تم تحميل بيانات العرض التجريبي (Demo Mode) بنجاح.", Toast.LENGTH_LONG).show();
     }
 
     private void buildRootLayout() {
@@ -126,7 +127,7 @@ public class MainActivity extends Activity {
         LinearLayout brandBox = new LinearLayout(this);
         brandBox.setOrientation(LinearLayout.VERTICAL);
         brandBox.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        brandBox.addView(UiFactory.title(this, "🛡️ كاشف شيلد v2.7.0"));
+        brandBox.addView(UiFactory.title(this, "🛡️ كاشف شيلد v2.8.0"));
         brandBox.addView(UiFactory.subtitle(this, "درع عائلي • نوتس AI • أوفلاين (" + db.getTotalCachedCallersCount() + " رقم)"));
         header.addView(brandBox);
 
@@ -555,7 +556,7 @@ public class MainActivity extends Activity {
         }
         resultTv.setText(sb.toString());
 
-        CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl());
+        CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
         if (api.isConfigured()) {
             bg.execute(() -> {
                 try {
@@ -591,9 +592,9 @@ public class MainActivity extends Activity {
         Button fetchBtn = UiFactory.button(this, "🔍 عرض تسمياتي ومن بحث عني", UiFactory.COLOR_EMERALD, Color.parseColor("#04120C"));
         fetchBtn.setOnClickListener(v -> {
             prefs.setUserPhone(myPhoneEt.getText().toString().trim());
-            CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl());
+            CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
             if (!api.isConfigured()) {
-                outTv.setText("ℹ️ اربط رابط Cloudflare Workers في تبويب (🧠 AI والتسجيل) لجلب تسميات المجتمع الحية.\n\nبطاقة المشاركة:\n🏷️ اعرف الناس مسمياك إيه — عبر تطبيق كاشف شيلد v2.0.0 🛡️");
+                outTv.setText("ℹ️ اربط رابط Cloudflare Workers ووثّق رقمك بكود OTP في تبويب (🧠 AI والتسجيل) لجلب تسميات المجتمع الحية.\n\nبطاقة المشاركة:\n🏷️ اعرف الناس مسمياك إيه — عبر تطبيق كاشف شيلد v2.8.0 🛡️");
                 return;
             }
             bg.execute(() -> {
@@ -661,7 +662,7 @@ public class MainActivity extends Activity {
         TextView pairStatusTv = UiFactory.subtitle(this, "");
         Button genPairBtn = UiFactory.button(this, "🔗 إنشاء كود + بطاقة QR لربط هاتف جديد (كحامي)", UiFactory.COLOR_EMERALD, Color.parseColor("#04120C"));
         genPairBtn.setOnClickListener(v -> {
-            CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl());
+            CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
             if (!api.isConfigured()) {
                 pairStatusTv.setText("📱 كود الربط التجريبي: KSHF92 (اربط رابط Cloudflare لتفعيل الربط السحابي الحي بين جهازين).");
                 showQrPairingDialog("KSHF92");
@@ -674,10 +675,14 @@ public class MainActivity extends Activity {
                     body.put("guardian_name", prefs.getUserName());
                     body.put("protected_label", "هاتف العائلة");
                     JSONObject res = api.post("/api/v1/family/pair/init", body);
-                    String code = res.optString("pairing_code", "KSHF92");
+                    String code = res.optString("pairing_code", "");
                     mainHandler.post(() -> {
-                        pairStatusTv.setText("✅ كود الربط لهاتف والدك: " + code);
-                        showQrPairingDialog(code);
+                        if (!code.isEmpty()) {
+                            pairStatusTv.setText("✅ كود الربط لهاتف والدك: " + code);
+                            showQrPairingDialog(code);
+                        } else {
+                            pairStatusTv.setText("❌ " + res.optString("error", "وثّق رقمك بكود OTP أولاً لإنشاء كود ربط."));
+                        }
                     });
                 } catch (Exception e) {
                     mainHandler.post(() -> pairStatusTv.setText("خطأ: " + e.getMessage()));
@@ -689,7 +694,7 @@ public class MainActivity extends Activity {
         confirmBtn.setOnClickListener(v -> {
             String code = codeEt.getText().toString().trim().toUpperCase(Locale.US);
             prefs.setProtectedDevice(true);
-            CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl(), prefs.getDeviceToken());
+            CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
             if (!api.isConfigured() || code.isEmpty()) {
                 prefs.setGuardianName("حامي العائلة");
                 Toast.makeText(this, "تم تفعيل وضع الجهاز المحمي محلياً! (أدخل كود الربط ورابط Cloudflare للربط السحابي)", Toast.LENGTH_LONG).show();
@@ -779,13 +784,14 @@ public class MainActivity extends Activity {
                 Button hangupBtn = UiFactory.button(this, "🛑 قفل المكالمة وحظر النصاب عن بُعد فوراً", UiFactory.COLOR_DANGER, Color.WHITE);
                 hangupBtn.setOnClickListener(v -> {
                     db.blockNumber(a.callerPhone, "حظر عبر درع العائلة");
-                    CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl());
+                    CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
                     if (api.isConfigured()) {
                         bg.execute(() -> {
                             try {
                                 JSONObject b = new JSONObject();
                                 b.put("alert_id", a.id);
                                 b.put("command", "HANGUP_AND_BLOCK");
+                                b.put("command_id", a.id + ":HANGUP_AND_BLOCK");
                                 api.post("/api/v1/family/command", b);
                             } catch (Exception ignored) {}
                         });
@@ -1043,7 +1049,7 @@ public class MainActivity extends Activity {
 
         Button syncDeltaBtn = UiFactory.button(this, "☁️ مزامنة حزمة التحديث الأوفلاين من Cloudflare R2", UiFactory.COLOR_BLUE, Color.parseColor("#04120C"));
         syncDeltaBtn.setOnClickListener(v -> {
-            CloudflareApiClient api = new CloudflareApiClient(prefs.getApiBaseUrl());
+            CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
             if (!api.isConfigured()) {
                 Toast.makeText(this, "أدخل رابط Cloudflare API بالأسفل أولاً", Toast.LENGTH_SHORT).show();
                 return;
@@ -1064,46 +1070,72 @@ public class MainActivity extends Activity {
         dbCard.addView(filterStatsTv);
         contentContainer.addView(dbCard);
 
-        // 4. Cloudflare Endpoint & In-App OTA Self-Updater
+        // 4. Cloudflare Endpoint, Verified OTP Identity (Keystore Vault) & Zero-Trust OTA Self-Updater
         LinearLayout cfCard = UiFactory.card(this);
-        cfCard.addView(UiFactory.title(this, "☁️ ربط متجر وخادم Cloudflare + التحديث الذاتي (OTA)"));
+        cfCard.addView(UiFactory.title(this, "🔐 الهوية الموثّقة (OTP + Android Keystore) والتحديث الذاتي (OTA)"));
+        String authBadge = prefs.getDeviceToken().isEmpty()
+                ? "⚠️ الجهاز غير موثّق بعد — اطلب كود OTP لإثبات ملكية رقمك وحفظ التوكن مشفّراً في Android Keystore."
+                : "✅ الجهاز موثّق ومشفّر بـ Android Keystore (جلسة: " + prefs.getSessionId() + ")";
+        TextView authStateTv = UiFactory.subtitle(this, authBadge);
+        cfCard.addView(authStateTv);
+
         EditText apiEt = UiFactory.input(this, "رابط Cloudflare Worker مثل: https://kashif-shield-api.xxx.workers.dev", prefs.getApiBaseUrl());
         cfCard.addView(apiEt);
 
-        Button saveApiBtn = UiFactory.button(this, "💾 حفظ رابط Cloudflare وتوثيق الجهاز", UiFactory.COLOR_EMERALD, Color.parseColor("#04120C"));
-        saveApiBtn.setOnClickListener(v -> {
+        Button verifyOtpBtn = UiFactory.button(this, "🔐 حفظ الرابط وتوثيق رقم الهاتف بكود OTP (مجاني عبر تيليجرام)", UiFactory.COLOR_EMERALD, Color.parseColor("#04120C"));
+        verifyOtpBtn.setOnClickListener(v -> {
             String urlVal = apiEt.getText().toString().trim();
             prefs.setApiBaseUrl(urlVal);
-            CloudflareApiClient api = new CloudflareApiClient(urlVal, prefs.getDeviceToken());
+            CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
             if (!api.isConfigured()) {
                 Toast.makeText(this, "يجب أن يبدأ رابط Cloudflare بـ https://", Toast.LENGTH_LONG).show();
                 return;
             }
+            String devId = Build.MANUFACTURER + "_" + Build.MODEL + "_" + Math.abs(prefs.getUserPhone().hashCode());
             bg.execute(() -> {
                 try {
-                    String devId = Build.MANUFACTURER + "_" + Build.MODEL + "_" + Math.abs(prefs.getUserPhone().hashCode());
-                    JSONObject res = api.registerDeviceAuth(prefs.getUserPhone(), devId);
-                    if (res.optBoolean("ok") && !res.optString("token").isEmpty()) {
-                        prefs.setDeviceToken(res.optString("token"));
-                        mainHandler.post(() -> Toast.makeText(this, "✅ تم حفظ الرابط وتوثيق الجهاز بتوكن HMAC بنجاح!", Toast.LENGTH_LONG).show());
-                    } else {
-                        mainHandler.post(() -> Toast.makeText(this, "تم حفظ الرابط (ملاحظة التوثيق: " + res.optString("error") + ")", Toast.LENGTH_LONG).show());
+                    JSONObject reqRes = api.requestOtp(prefs.getUserPhone(), devId, "telegram");
+                    if (!reqRes.optBoolean("ok")) {
+                        mainHandler.post(() -> Toast.makeText(this, "❌ " + reqRes.optString("error", "تعذر طلب كود OTP"), Toast.LENGTH_LONG).show());
+                        return;
                     }
+                    String otpId = reqRes.optString("otp_id");
+                    String msgAr = reqRes.optString("message_ar", "أدخل كود التحقق المكوّن من 6 أرقام:");
+                    mainHandler.post(() -> showEnterOtpDialog(api, prefs.getUserPhone(), devId, otpId, msgAr, authStateTv));
                 } catch (Exception e) {
-                    mainHandler.post(() -> Toast.makeText(this, "تم حفظ الرابط (تعذر التوثيق الآن: " + e.getMessage() + ")", Toast.LENGTH_LONG).show());
+                    mainHandler.post(() -> Toast.makeText(this, "تعذر طلب كود OTP: " + e.getMessage(), Toast.LENGTH_LONG).show());
                 }
             });
         });
-        cfCard.addView(saveApiBtn);
+        cfCard.addView(verifyOtpBtn);
 
-        TextView otaTv = UiFactory.subtitle(this, "الإصدار الحالي: v" + OtaUpdater.CURRENT_VERSION_NAME);
-        Button otaBtn = UiFactory.button(this, "🔄 فحص التحديثات من متجرك الخاص (OTA)", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_BLUE);
+        Button revokeSessionBtn = UiFactory.button(this, "🚪 إلغاء جلسة هذا الجهاز وحذف التوكن من Keystore", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_DANGER);
+        revokeSessionBtn.setOnClickListener(v -> {
+            CloudflareApiClient api = CloudflareApiClient.fromPrefs(prefs);
+            String sid = prefs.getSessionId();
+            bg.execute(() -> {
+                try {
+                    if (api.isConfigured() && api.hasAuthToken()) {
+                        api.revokeSession(sid, false);
+                    }
+                } catch (Exception ignored) {}
+                prefs.clearAuthSession();
+                mainHandler.post(() -> {
+                    authStateTv.setText("🔒 تم إلغاء جلسة الجهاز وحذف جميع الرموز من Android Keystore بنجاح.");
+                    Toast.makeText(this, "🔒 تم تسجيل الخروج وإلغاء الجلسة نهائياً.", Toast.LENGTH_LONG).show();
+                });
+            });
+        });
+        cfCard.addView(revokeSessionBtn);
+
+        TextView otaTv = UiFactory.subtitle(this, "الإصدار الحالي: v" + OtaUpdater.CURRENT_VERSION_NAME + " (فحص SHA-256 + مطابقة شهادة التوقيع)");
+        Button otaBtn = UiFactory.button(this, "🔄 فحص التحديثات الموقّعة من متجرك الخاص (Zero-Trust OTA)", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_BLUE);
         otaBtn.setOnClickListener(v -> bg.execute(() -> {
             try {
                 OtaUpdater.UpdateInfo u = OtaUpdater.checkForUpdates(this);
                 mainHandler.post(() -> {
                     otaTv.setText(u.updateAvailable
-                            ? "🎉 يتوفر إصدار جديد v" + u.latestVersion + " — " + u.changelogAr
+                            ? "🎉 يتوفر إصدار جديد موقّع v" + u.latestVersion + " — " + u.changelogAr
                             : "✅ " + u.changelogAr);
                     if (u.updateAvailable) OtaUpdater.openDownload(this, u.downloadUrl);
                 });
@@ -1113,7 +1145,49 @@ public class MainActivity extends Activity {
         }));
         cfCard.addView(otaBtn);
         cfCard.addView(otaTv);
+
+        Button demoModeBtn = UiFactory.button(this, "🧪 تحميل بيانات عرض تجريبية (Demo Mode — اختياري فقط)", UiFactory.COLOR_SURFACE_2, UiFactory.COLOR_GOLD);
+        demoModeBtn.setOnClickListener(v -> loadOptInDemoModeData());
+        cfCard.addView(demoModeBtn);
+
         contentContainer.addView(cfCard);
+    }
+
+    private void showEnterOtpDialog(CloudflareApiClient api, String phone, String devId, String otpId, String messageAr, TextView authStateTv) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = UiFactory.dp(this, 16);
+        box.setPadding(pad, pad, pad, pad);
+        box.addView(UiFactory.subtitle(this, messageAr));
+        EditText codeEt = UiFactory.input(this, "أدخل كود OTP (6 أرقام)", "");
+        box.addView(codeEt);
+
+        new AlertDialog.Builder(this)
+                .setTitle("🔐 تأكيد ملكية الرقم بـ OTP")
+                .setView(box)
+                .setPositiveButton("تأكيد وتشفير الجلسة", (d, w) -> {
+                    String code = codeEt.getText().toString().trim();
+                    bg.execute(() -> {
+                        try {
+                            JSONObject res = api.verifyOtp(phone, devId, otpId, code);
+                            if (res.optBoolean("ok") && !res.optString("token").isEmpty()) {
+                                prefs.setDeviceToken(res.optString("token"));
+                                prefs.setRefreshToken(res.optString("refresh_token"));
+                                prefs.setSessionId(res.optString("session_id"));
+                                mainHandler.post(() -> {
+                                    authStateTv.setText("✅ الجهاز موثّق ومشفّر بـ Android Keystore (جلسة: " + prefs.getSessionId() + ")");
+                                    Toast.makeText(this, "✅ تم توثيق رقمك وحفظ التوكن مشفّراً في Android Keystore!", Toast.LENGTH_LONG).show();
+                                });
+                            } else {
+                                mainHandler.post(() -> Toast.makeText(this, "❌ " + res.optString("error", "كود OTP غير صحيح"), Toast.LENGTH_LONG).show());
+                            }
+                        } catch (Exception e) {
+                            mainHandler.post(() -> Toast.makeText(this, "خطأ في التوثيق: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                        }
+                    });
+                })
+                .setNegativeButton("إلغاء", null)
+                .show();
     }
 
     private void openWhatsApp(String phone) {

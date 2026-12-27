@@ -22,7 +22,7 @@ public class FcmPushBridge {
         SettingsStore prefs = new SettingsStore(ctx);
         prefs.setFcmToken(token.trim());
         com.kashif.shield.data.CloudflareApiClient api =
-                new com.kashif.shield.data.CloudflareApiClient(prefs.getApiBaseUrl(), prefs.getDeviceToken());
+                com.kashif.shield.data.CloudflareApiClient.fromPrefs(prefs);
         if (api.isConfigured()) {
             java.util.concurrent.Executors.newSingleThreadExecutor().execute(() -> {
                 try {

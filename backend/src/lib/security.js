@@ -1,8 +1,9 @@
 /**
- * Kashif Shield v2.7.0 — Hardened Edge Security Module:
+ * Kashif Shield v2.8.0 — Hardened Edge Security & Identity Module:
  *  - Fail-closed secret validation (NO hardcoded fallback secrets in production!)
- *  - Constant-time string comparison for Admin tokens
- *  - HMAC-SHA256 stateless Device/User Bearer Tokens
+ *  - Constant-time string comparison for Admin tokens and OTP digests
+ *  - Cryptographically random 6-digit OTP challenges & rotating Refresh Tokens
+ *  - HMAC-SHA256 Device Access Tokens bound to revocable D1 auth_sessions (jti)
  *  - Sliding-window Edge Rate Limiter
  */
 
@@ -22,8 +23,26 @@ function base64UrlDecode(str) {
   return bytes;
 }
 
+export function randomHex(byteLen = 16) {
+  const bytes = new Uint8Array(byteLen);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function generateNumericOtp(digits = 6) {
+  const bytes = new Uint32Array(1);
+  crypto.getRandomValues(bytes);
+  const mod = 10 ** digits;
+  return String(bytes[0] % mod).padStart(digits, '0');
+}
+
+export async function sha256Hex(str) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(str || '')));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /**
- * Constant-time string equality to prevent timing side-channel attacks on secret tokens.
+ * Constant-time string equality to prevent timing side-channel attacks on secret tokens & OTP hashes.
  */
 export function timingSafeEqualStr(a, b) {
   const sa = String(a || '');
@@ -94,16 +113,39 @@ export async function verifyDeviceToken(token, env) {
     if (!ok) return null;
     const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(data)));
     if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) return null;
+    if (!payload.jti || !payload.phone || !payload.device_id) return null;
     return payload;
   } catch {
     return null;
   }
 }
 
+/**
+ * Verifies the Bearer token signature, expiry, AND confirms the session (jti) is active
+ * and NOT revoked in D1 auth_sessions!
+ */
 export async function getAuthenticatedUser(request, env) {
   const auth = request.headers.get('Authorization') || '';
   if (!auth.startsWith('Bearer ')) return null;
-  return verifyDeviceToken(auth.slice(7).trim(), env);
+  const payload = await verifyDeviceToken(auth.slice(7).trim(), env);
+  if (!payload) return null;
+
+  if (env?.DB) {
+    const now = Math.floor(Date.now() / 1000);
+    const session = await env.DB.prepare(
+      `SELECT session_id, phone, device_id, revoked_at, expires_at
+       FROM auth_sessions
+       WHERE session_id = ?`
+    )
+      .bind(payload.jti)
+      .first();
+    if (!session) return null;
+    if (session.revoked_at && session.revoked_at > 0) return null;
+    if (session.expires_at && session.expires_at < now) return null;
+    if (session.phone !== payload.phone || session.device_id !== payload.device_id) return null;
+  }
+
+  return payload;
 }
 
 export async function checkRateLimit(request, env, bucket = 'default', maxRequests = 60, windowSec = 60) {

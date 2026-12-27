@@ -1,5 +1,5 @@
 /**
- * Kashif Shield v2.7.0 — Hardened Storefront, XSS-Safe Admin Portal & AI Filter Studio.
+ * Kashif Shield v2.8.0 — Hardened Storefront, XSS-Safe Admin Portal & AI Filter Studio.
  * Every external string is strictly HTML-escaped (escapeHtml) and URLs validated (safeUrl).
  */
 
@@ -25,10 +25,10 @@ const BUILTIN_APPS = [
     slug: 'kashif-shield',
     name_ar: 'كاشف شيلد — Kashif Shield',
     tagline_ar: 'كاشف المتصل والذكاء الاصطناعي المحلي ودرع الحماية العائلية',
-    description_ar: 'الإصدار المؤمّن v2.7.0: حماية HTTPS/SHA-256، تحقق ملكية BOLA لدرع العائلة، شاشة اتصال بديلة، بحث بالرقم/الاسم/المدينة، شاشات تسجيل اسمي وبلاغ نصب وأضف نشاطي وإخفاء رقمي، نغمات إنذار مخصصة، وضع كبار السن، وخزنة AES-256.',
-    latest_version: '2.7.0',
+    description_ar: 'الإصدار المؤمّن v2.8.0: حماية HTTPS/SHA-256، تحقق ملكية BOLA لدرع العائلة، شاشة اتصال بديلة، بحث بالرقم/الاسم/المدينة، شاشات تسجيل اسمي وبلاغ نصب وأضف نشاطي وإخفاء رقمي، نغمات إنذار مخصصة، وضع كبار السن، وخزنة AES-256.',
+    latest_version: '2.8.0',
     category: 'الحماية والاتصالات',
-    apk_download_url: './releases/kashif-shield-v2.7.0.apk',
+    apk_download_url: './releases/kashif-shield-v2.8.0.apk',
     downloads_count: 1,
   },
   {
@@ -36,7 +36,7 @@ const BUILTIN_APPS = [
     name_ar: 'حزم الذكاء الاصطناعي المحلي الأوفلاين (NDK Optional)',
     tagline_ar: 'حزم Whisper.cpp و Llama.cpp للعمل بدون إنترنت بعد التجميع بـ Android NDK',
     description_ar: 'حزم اختيارية محمية بفحص SHA-256 لتشغيل تفريغ الصوت العربي والتلخيص العميق على الهواتف القوية.',
-    latest_version: '2.7.0',
+    latest_version: '2.8.0',
     category: 'ذكاء اصطناعي محلي',
     apk_download_url: '#ai-packs',
     downloads_count: 0,

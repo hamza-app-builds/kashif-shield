@@ -15,9 +15,14 @@ import {
 } from './lib/aiFilter.js';
 import {
   checkRateLimit,
+  generateNumericOtp,
   getAuthenticatedUser,
+  getRequiredJwtSecret,
   isAdminAuthorized as checkAdminSecret,
+  randomHex,
+  sha256Hex,
   signDeviceToken,
+  timingSafeEqualStr,
 } from './lib/security.js';
 import { handleTelegramWebhook } from './lib/telegramBot.js';
 
@@ -43,9 +48,7 @@ function nowSec() {
 }
 
 function randomId(prefix) {
-  const bytes = new Uint8Array(8);
-  crypto.getRandomValues(bytes);
-  return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+  return `${prefix}_${randomHex(8)}`;
 }
 
 function randomPairingCode() {
@@ -53,11 +56,6 @@ function randomPairingCode() {
   const bytes = new Uint8Array(6);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => chars[b % chars.length]).join('');
-}
-
-async function sha256Hex(str) {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
-  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 function isAdminAuthorized(request, env) {
@@ -715,24 +713,59 @@ async function handleFamilyCommand(request, env) {
   const authErr = await requireOwnerError(request, env, alert.guardian_phone);
   if (authErr) return authErr;
 
+  // Verify the family link itself is still active and matches this guardian
+  const link = await env.DB.prepare(
+    `SELECT * FROM family_links WHERE id = ? AND guardian_phone = ? AND status = 'active'`
+  )
+    .bind(alert.link_id, alert.guardian_phone)
+    .first();
+  if (!link) {
+    return jsonResponse({ error: 'ممنوع (403) — لا توجد علاقة حماية عائلية نشطة مرتبطة بهذا التنبيه' }, 403);
+  }
+
+  // Idempotency guard: prevent duplicate execution when a Hangup/Block command is retried!
+  const commandKey = String(body.command_id || `${alertId}:${command}`).trim().slice(0, 128);
+  const existingReceipt = await env.DB.prepare(
+    `SELECT command_key, created_at FROM family_command_receipts WHERE command_key = ?`
+  )
+    .bind(commandKey)
+    .first();
+  if (existingReceipt) {
+    return jsonResponse({
+      ok: true,
+      alert_id: alertId,
+      command,
+      command_key: commandKey,
+      idempotent_replay: true,
+    });
+  }
+
+  const now = nowSec();
+  await env.DB.prepare(
+    `INSERT INTO family_command_receipts (command_key, alert_id, command, guardian_phone, created_at)
+     VALUES (?, ?, ?, ?, ?)`
+  )
+    .bind(commandKey, alertId, command, alert.guardian_phone, now)
+    .run();
+
   await env.DB.prepare(
     `UPDATE family_alerts SET remote_command = ?, status = ?, command_acked = 0, updated_at = ? WHERE id = ?`
   )
-    .bind(command, command === 'DISMISS' ? 'dismissed' : 'command_sent', nowSec(), alertId)
+    .bind(command, command === 'DISMISS' ? 'dismissed' : 'command_sent', now, alertId)
     .run();
 
-  const link = await env.DB.prepare(`SELECT * FROM family_links WHERE id = ?`).bind(alert.link_id).first();
   if (link?.fcm_token_protected) {
     await sendFcmPush(env, link.fcm_token_protected, {
       type: 'FAMILY_REMOTE_COMMAND',
       alert_id: alertId,
       command,
+      command_key: commandKey,
       caller_phone: alert.caller_phone,
       guardian_name: link.guardian_name,
     });
   }
 
-  return jsonResponse({ ok: true, alert_id: alertId, command });
+  return jsonResponse({ ok: true, alert_id: alertId, command, command_key: commandKey, idempotent_replay: false });
 }
 
 async function handleFamilyCommandsPoll(request, env, url) {
@@ -1089,24 +1122,321 @@ async function handleScamMap(env) {
   return jsonResponse({ generated_at: nowSec(), hotspots: res.results || [] });
 }
 
-async function handleDeviceAuthRegister(request, env) {
+async function dispatchOtpDelivery(env, phone, otpCode, channel) {
+  const account = await env.DB.prepare(
+    `SELECT telegram_chat_id FROM phone_accounts WHERE phone = ?`
+  )
+    .bind(phone)
+    .first();
+
+  if (channel === 'telegram' && account?.telegram_chat_id && env.TELEGRAM_BOT_TOKEN) {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: account.telegram_chat_id,
+          text: `🔐 كود التحقق الخاص بك في كاشف شيلد: \`${otpCode}\`\nصالح لمدة 5 دقائق فقط — لا تشاركه مع أي شخص أبداً!`,
+          parse_mode: 'Markdown',
+        }),
+      });
+      if (res.ok) return 'telegram';
+    } catch {}
+  }
+
+  if (env.SMS_WEBHOOK_URL && String(env.SMS_WEBHOOK_URL).startsWith('https://')) {
+    try {
+      const res = await fetch(env.SMS_WEBHOOK_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(env.SMS_WEBHOOK_TOKEN ? { Authorization: `Bearer ${env.SMS_WEBHOOK_TOKEN}` } : {}),
+        },
+        body: JSON.stringify({ phone, otp_code: otpCode, app: 'Kashif Shield' }),
+      });
+      if (res.ok) return 'sms_webhook';
+    } catch {}
+  }
+
+  return account?.telegram_chat_id ? 'telegram_pending_bot_token' : 'awaiting_telegram_contact_share';
+}
+
+/**
+ * Step 1: Request a 6-digit OTP challenge to prove real ownership of a phone number.
+ * Never returns the OTP code in production (only when ALLOW_DEV_OTP_ECHO === '1' in local tests).
+ */
+async function handleAuthOtpRequest(request, env) {
+  try {
+    getRequiredJwtSecret(env);
+  } catch {
+    return jsonResponse({ error: 'الخادم غير مهيأ — يجب ضبط JWT_SECRET عبر wrangler secret put JWT_SECRET' }, 503);
+  }
+
   const body = await request.json();
   const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
   const deviceId = String(body.device_id || '').trim();
+  const channel = String(body.channel || 'telegram').toLowerCase() === 'sms' ? 'sms' : 'telegram';
   if (!norm || deviceId.length < 4) {
     return jsonResponse({ error: 'مطلوب رقم هاتف صالح ومعرّف جهاز (device_id)' }, 400);
   }
+
+  const rl = await checkRateLimit(request, env, `otp:${norm.phone}`, 5, 600);
+  if (!rl.allowed) {
+    return jsonResponse({ error: 'تم تجاوز حد طلبات كود التحقق مؤقتاً — حاول بعد 10 دقائق' }, 429);
+  }
+
+  const existingAccount = await env.DB.prepare(
+    `SELECT phone, primary_device_id FROM phone_accounts WHERE phone = ?`
+  )
+    .bind(norm.phone)
+    .first();
+  const recoveryRequired = Boolean(existingAccount && existingAccount.primary_device_id !== deviceId);
+
   const now = nowSec();
-  const exp = now + 86400 * 30;
+  const expiresAt = now + 300; // 5 minutes TTL
+  const otpId = randomId('otp');
+  const otpCode = generateNumericOtp(6);
+  const salt = randomHex(12);
+  const codeHash = await sha256Hex(`${salt}:${otpCode}`);
+
+  await env.DB.prepare(
+    `INSERT INTO auth_otps (id, phone, device_id, code_hash, salt, channel, attempts, max_attempts, consumed, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 0, 5, 0, ?, ?)`
+  )
+    .bind(otpId, norm.phone, deviceId, codeHash, salt, channel, expiresAt, now)
+    .run();
+
+  const deliveryStatus = await dispatchOtpDelivery(env, norm.phone, otpCode, channel);
+
+  const responsePayload = {
+    ok: true,
+    otp_id: otpId,
+    phone: norm.phone,
+    channel,
+    delivery_status: deliveryStatus,
+    recovery_required: recoveryRequired,
+    expires_at: expiresAt,
+    message_ar: deliveryStatus === 'awaiting_telegram_contact_share'
+      ? 'للتوثيق المجاني 100%: افتح بوت كاشف شيلد على تيليجرام واضغط «مشاركة رقمي للتحقق» لاستلام الكود فوراً.'
+      : 'تم إرسال كود التحقق (6 أرقام) — صالح لمدة 5 دقائق.',
+  };
+
+  // Strict test-only echo (NEVER enabled in production wrangler.toml!)
+  if (env.ALLOW_DEV_OTP_ECHO === '1') {
+    responsePayload.dev_otp_code = otpCode;
+  }
+
+  return jsonResponse(responsePayload);
+}
+
+/**
+ * Step 2: Verify the 6-digit OTP challenge -> register verified phone ownership -> mint
+ * revocable 24h Access Token + 30d rotating Refresh Token.
+ */
+async function handleAuthOtpVerify(request, env, preParsedBody = null) {
   try {
-    const token = await signDeviceToken(
-      { phone: norm.phone, device_id: deviceId, iat: now, exp },
-      env
-    );
-    return jsonResponse({ ok: true, phone: norm.phone, token, expires_at: exp });
-  } catch (err) {
+    getRequiredJwtSecret(env);
+  } catch {
     return jsonResponse({ error: 'الخادم غير مهيأ — يجب ضبط JWT_SECRET عبر wrangler secret put JWT_SECRET' }, 503);
   }
+
+  const body = preParsedBody || (await request.json());
+  const norm = normalizePhone(body.phone, body.country || env.DEFAULT_COUNTRY || 'EG');
+  const deviceId = String(body.device_id || '').trim();
+  const otpId = String(body.otp_id || '').trim();
+  const otpCode = String(body.otp_code || '').trim();
+
+  if (!norm || deviceId.length < 4 || !otpId || !/^\d{6}$/.test(otpCode)) {
+    return jsonResponse({ error: 'مطلوب رقم هاتف، معرّف جهاز، otp_id، وكود تحقق من 6 أرقام' }, 400);
+  }
+
+  const challenge = await env.DB.prepare(`SELECT * FROM auth_otps WHERE id = ?`).bind(otpId).first();
+  if (!challenge) {
+    return jsonResponse({ error: 'كود التحقق غير موجود أو منتهي الصلاحية' }, 401);
+  }
+
+  const now = nowSec();
+  if (challenge.consumed === 1) {
+    return jsonResponse({ error: 'تم استخدام كود التحقق مسبقاً — اطلب كوداً جديداً' }, 401);
+  }
+  if (challenge.expires_at < now) {
+    return jsonResponse({ error: 'انتهت صلاحية كود التحقق — اطلب كوداً جديداً' }, 401);
+  }
+  if (challenge.phone !== norm.phone || challenge.device_id !== deviceId) {
+    return jsonResponse({ error: 'ممنوع (403) — كود التحقق غير مرتبط بهذا الرقم أو هذا الجهاز' }, 403);
+  }
+  if (challenge.attempts >= challenge.max_attempts) {
+    return jsonResponse({ error: 'تم استنفاد عدد المحاولات المسموحة — اطلب كوداً جديداً' }, 429);
+  }
+
+  const expectedHash = await sha256Hex(`${challenge.salt}:${otpCode}`);
+  if (!timingSafeEqualStr(expectedHash, challenge.code_hash)) {
+    await env.DB.prepare(`UPDATE auth_otps SET attempts = attempts + 1 WHERE id = ?`).bind(otpId).run();
+    return jsonResponse({ error: 'كود التحقق غير صحيح' }, 401);
+  }
+
+  // Consume OTP atomically
+  await env.DB.prepare(`UPDATE auth_otps SET consumed = 1 WHERE id = ?`).bind(otpId).run();
+
+  // Upsert verified phone ownership account
+  await env.DB.prepare(
+    `INSERT INTO phone_accounts (phone, primary_device_id, verified_at, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(phone) DO UPDATE SET
+       primary_device_id = excluded.primary_device_id,
+       updated_at = excluded.updated_at`
+  )
+    .bind(norm.phone, deviceId, now, now)
+    .run();
+
+  // Create revocable device session with rotating refresh token
+  const sessionId = randomId('ses');
+  const refreshToken = `krt_${randomHex(24)}`;
+  const refreshHash = await sha256Hex(refreshToken);
+  const accessExp = now + 86400; // 24h access token
+  const sessionExp = now + 86400 * 30; // 30d refresh lifetime
+
+  await env.DB.prepare(
+    `INSERT INTO auth_sessions (session_id, phone, device_id, refresh_token_hash, revoked_at, expires_at, created_at, last_used_at)
+     VALUES (?, ?, ?, ?, 0, ?, ?, ?)`
+  )
+    .bind(sessionId, norm.phone, deviceId, refreshHash, sessionExp, now, now)
+    .run();
+
+  const token = await signDeviceToken(
+    { jti: sessionId, phone: norm.phone, device_id: deviceId, iat: now, exp: accessExp },
+    env
+  );
+
+  return jsonResponse({
+    ok: true,
+    verified: true,
+    phone: norm.phone,
+    device_id: deviceId,
+    session_id: sessionId,
+    token,
+    refresh_token: refreshToken,
+    expires_at: accessExp,
+    session_expires_at: sessionExp,
+  });
+}
+
+/**
+ * Legacy /api/v1/auth/register — HARDENED:
+ * Unverified token minting is permanently BLOCKED (403 Forbidden).
+ * Only proceeds if valid OTP proof (otp_id + otp_code) is supplied.
+ */
+async function handleDeviceAuthRegister(request, env) {
+  try {
+    getRequiredJwtSecret(env);
+  } catch {
+    return jsonResponse({ error: 'الخادم غير مهيأ — يجب ضبط JWT_SECRET عبر wrangler secret put JWT_SECRET' }, 503);
+  }
+
+  const body = await request.json();
+  if (!body.otp_id || !body.otp_code) {
+    return jsonResponse(
+      {
+        error: 'مرفوض (403) — لا يمكن إصدار توكن بدون إثبات ملكية رقم الهاتف عبر كود التحقق OTP أولاً',
+        required_flow: ['POST /api/v1/auth/otp/request', 'POST /api/v1/auth/otp/verify'],
+      },
+      403
+    );
+  }
+  return handleAuthOtpVerify(request, env, body);
+}
+
+/**
+ * Rotate Refresh Token & mint a fresh 24h Access Token.
+ * Old refresh token is immediately invalidated (replay protection).
+ */
+async function handleAuthRefresh(request, env) {
+  const body = await request.json();
+  const refreshToken = String(body.refresh_token || '').trim();
+  const deviceId = String(body.device_id || '').trim();
+  if (!refreshToken || deviceId.length < 4) {
+    return jsonResponse({ error: 'مطلوب refresh_token ومعرّف الجهاز' }, 400);
+  }
+
+  const hash = await sha256Hex(refreshToken);
+  const now = nowSec();
+  const session = await env.DB.prepare(
+    `SELECT * FROM auth_sessions WHERE refresh_token_hash = ?`
+  )
+    .bind(hash)
+    .first();
+
+  if (!session || session.revoked_at > 0 || session.expires_at < now || session.device_id !== deviceId) {
+    return jsonResponse({ error: 'جلسة التحديث غير صالحة أو ملغاة — يلزم إعادة التوثيق بـ OTP' }, 401);
+  }
+
+  const nextRefresh = `krt_${randomHex(24)}`;
+  const nextRefreshHash = await sha256Hex(nextRefresh);
+  const accessExp = now + 86400;
+
+  await env.DB.prepare(
+    `UPDATE auth_sessions SET refresh_token_hash = ?, last_used_at = ? WHERE session_id = ?`
+  )
+    .bind(nextRefreshHash, now, session.session_id)
+    .run();
+
+  const token = await signDeviceToken(
+    { jti: session.session_id, phone: session.phone, device_id: session.device_id, iat: now, exp: accessExp },
+    env
+  );
+
+  return jsonResponse({
+    ok: true,
+    session_id: session.session_id,
+    token,
+    refresh_token: nextRefresh,
+    expires_at: accessExp,
+  });
+}
+
+async function handleAuthSessionsList(request, env) {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return jsonResponse({ error: 'مطلوب توثيق الحساب (401)' }, 401);
+
+  const res = await env.DB.prepare(
+    `SELECT session_id, device_id, created_at, last_used_at, expires_at, revoked_at
+     FROM auth_sessions
+     WHERE phone = ?
+     ORDER BY created_at DESC LIMIT 20`
+  )
+    .bind(user.phone)
+    .all();
+
+  return jsonResponse({ phone: user.phone, current_session_id: user.jti, sessions: res.results || [] });
+}
+
+async function handleAuthSessionRevoke(request, env) {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return jsonResponse({ error: 'مطلوب توثيق الحساب (401)' }, 401);
+
+  const body = await request.json().catch(() => ({}));
+  const now = nowSec();
+  if (body.revoke_all === true) {
+    await env.DB.prepare(`UPDATE auth_sessions SET revoked_at = ? WHERE phone = ? AND revoked_at = 0`)
+      .bind(now, user.phone)
+      .run();
+    return jsonResponse({ ok: true, revoked: 'all', phone: user.phone });
+  }
+
+  const targetSessionId = String(body.session_id || user.jti).trim();
+  const target = await env.DB.prepare(`SELECT session_id, phone FROM auth_sessions WHERE session_id = ?`)
+    .bind(targetSessionId)
+    .first();
+  if (!target) return jsonResponse({ error: 'الجلسة غير موجودة' }, 404);
+  if (target.phone !== user.phone) {
+    return jsonResponse({ error: 'ممنوع (403) — لا يمكنك إلغاء جلسة مستخدم آخر' }, 403);
+  }
+
+  await env.DB.prepare(`UPDATE auth_sessions SET revoked_at = ? WHERE session_id = ?`)
+    .bind(now, targetSessionId)
+    .run();
+
+  return jsonResponse({ ok: true, revoked_session_id: targetSessionId });
 }
 
 function safeJsonParse(str, fallback) {
@@ -1135,8 +1465,13 @@ export default {
       }
 
       if (path === '/api/v1/health' && method === 'GET') {
-        return jsonResponse({ status: 'ok', service: 'kashif-shield-api', version: '2.7.0', region: 'edge-mena', time: nowSec() });
+        return jsonResponse({ status: 'ok', service: 'kashif-shield-api', version: '2.8.0', region: 'edge-mena', time: nowSec() });
       }
+      if (path === '/api/v1/auth/otp/request' && method === 'POST') return await handleAuthOtpRequest(request, env);
+      if (path === '/api/v1/auth/otp/verify' && method === 'POST') return await handleAuthOtpVerify(request, env);
+      if (path === '/api/v1/auth/refresh' && method === 'POST') return await handleAuthRefresh(request, env);
+      if (path === '/api/v1/auth/sessions' && method === 'GET') return await handleAuthSessionsList(request, env);
+      if (path === '/api/v1/auth/sessions/revoke' && method === 'POST') return await handleAuthSessionRevoke(request, env);
       if (path === '/api/v1/auth/register' && method === 'POST') return await handleDeviceAuthRegister(request, env);
       if (path === '/api/v1/telegram/webhook' && method === 'POST') {
         return jsonResponse(await handleTelegramWebhook(request, env));
