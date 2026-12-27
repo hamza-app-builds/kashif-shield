@@ -715,4 +715,33 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
     const removed = await req(env, '/api/v1/lookup?phone=01055550001');
     assert.equal(removed.data.found, false);
   });
+
+  await t.test('13. Admin APK upload validates ZIP signature and returns SHA-256 metadata', async () => {
+    const invalid = await req(env, '/api/v1/admin/store/apps/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/vnd.android.package-archive',
+        'X-Admin-Token': 'secret-admin-key-2026-prod',
+        'X-App-Slug': 'kashif-shield',
+        'X-App-Version': '2.9.0',
+      },
+      body: new Uint8Array([0, 1, 2, 3]),
+    });
+    assert.equal(invalid.status, 415);
+
+    const valid = await req(env, '/api/v1/admin/store/apps/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/vnd.android.package-archive',
+        'X-Admin-Token': 'secret-admin-key-2026-prod',
+        'X-App-Slug': 'kashif-shield',
+        'X-App-Version': '2.9.0',
+      },
+      body: new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]),
+    });
+    assert.equal(valid.status, 200);
+    assert.equal(valid.data.apk_r2_key, 'apks/kashif-shield-2.9.0.apk');
+    assert.equal(valid.data.apk_size_bytes, 6);
+    assert.match(valid.data.apk_sha256, /^[a-f0-9]{64}$/);
+  });
 });
