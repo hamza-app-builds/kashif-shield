@@ -93,7 +93,7 @@
     return window.initSqlJs;
   }
   $('ds-file').addEventListener('change',async ev=>{
-    state.records=[];state.preview=null;$('publish-dataset').disabled=true;$('sqlite-options').classList.add('hidden');
+    state.records=[];state.preview=null;state.sqliteDb=null;$('publish-dataset').disabled=true;$('sqlite-options').classList.add('hidden');
     const f=ev.target.files?.[0];if(!f)return;
     if(f.size>30*1024*1024){msg('dataset-message','حجم الملف أكبر من 30 ميجابايت.','error');return;}
     try{
@@ -125,6 +125,9 @@
     $('ds-text').value='';msg('dataset-message','تم استخراج '+state.records.length.toLocaleString('en-US')+' سجل من الجدول '+table+'.','success');
   }
   $('sqlite-table').addEventListener('change',extractSqliteTable);
+  $('ds-text').addEventListener('input',()=>{
+    state.records=[];state.preview=null;$('publish-dataset').disabled=true;
+  });
   $('preview-dataset').addEventListener('click',async()=>{
     try{
       if(!state.records.length)state.records=parseFileText($('ds-text').value,'upload.json');
@@ -153,7 +156,7 @@
       state.preview=null;await loadDatasets();await loadOverview();
     }catch(e){$('publish-dataset').disabled=false;msg('dataset-message',e.message,'error');}
   });
-  $('clear-dataset').addEventListener('click',()=>{state.records=[];state.preview=null;$('ds-file').value='';$('ds-text').value='';$('dataset-preview').textContent='لم تتم معاينة أي ملف.';$('publish-dataset').disabled=true;msg('dataset-message','تم مسح النموذج.');});
+  $('clear-dataset').addEventListener('click',()=>{state.records=[];state.preview=null;$('ds-file').value='';$('ds-text').value='';state.sqliteDb=null;$('sqlite-options').classList.add('hidden');$('dataset-preview').textContent='لم تتم معاينة أي ملف.';$('publish-dataset').disabled=true;msg('dataset-message','تم مسح النموذج.');});
   async function loadDatasets(){
     const d=await api('/api/v1/admin/datasets');
     const rows=(d.datasets||[]).map(x=>{const btn=document.createElement('button');btn.className='btn danger';btn.textContent='تراجع';btn.addEventListener('click',async()=>{if(!confirm('سيتم التراجع عن هذه الدفعة واستعادة السجلات السابقة إن أمكن. متابعة؟'))return;try{await api('/api/v1/admin/datasets/'+encodeURIComponent(x.id),{method:'DELETE'});await loadDatasets();await loadOverview();}catch(e){alert(e.message);}});return [x.name,x.source||x.source_type,x.license||'—',x.clean_count,x.status,new Date(x.uploaded_at*1000).toLocaleString('ar-EG'),btn];});
