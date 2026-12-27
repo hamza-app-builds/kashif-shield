@@ -152,7 +152,11 @@
     try{
       $('publish-dataset').disabled=true;msg('dataset-message','جارٍ الاعتماد والنشر…');
       const data=await api('/api/v1/admin/datasets/upload',{method:'POST',body:JSON.stringify({name:$('ds-name').value,source:$('ds-source').value,license:$('ds-license').value,default_country:$('ds-country').value,format:'json',records:state.records})});
-      msg('dataset-message','تم نشر القاعدة. رقم العملية: '+data.dataset_id+' — السجلات المقبولة: '+(data.ai_filter_stats?.cleanCount??0),'success');
+      if(data.global_snapshot?.published){
+        msg('dataset-message','تم نشر القاعدة وتحديث صفحات المزامنة لكل العملاء. رقم العملية: '+data.dataset_id+' — السجلات المقبولة: '+(data.ai_filter_stats?.cleanCount??0)+' — إجمالي الدليل: '+(data.global_snapshot.count??0),'success');
+      }else{
+        msg('dataset-message','تم حفظ القاعدة، لكن لم تُنشر صفحات المزامنة. راجع ربط R2 ثم اضغط «إعادة بناء حزمة المزامنة لكل العملاء».','error');
+      }
       state.preview=null;await loadDatasets();await loadOverview();
     }catch(e){$('publish-dataset').disabled=false;msg('dataset-message',e.message,'error');}
   });
