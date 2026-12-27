@@ -330,6 +330,27 @@ public class KashifDbHelper extends SQLiteOpenHelper {
         }
     }
 
+    private boolean fillCallerInfoFromTable(SQLiteDatabase db, String table, String norm, CallerInfo info) {
+        try (Cursor c = db.rawQuery(
+                "SELECT name_ar,name_en,category,carrier,city,address,website,email,verified,spam_score,source FROM "
+                        + table + " WHERE phone = ?",
+                new String[]{norm})) {
+            if (!c.moveToFirst()) return false;
+            info.nameAr = c.getString(0);
+            info.nameEn = c.getString(1);
+            info.category = c.getString(2);
+            if (c.getString(3) != null && !c.getString(3).isEmpty()) info.carrier = c.getString(3);
+            if (c.getString(4) != null && !c.getString(4).isEmpty()) info.city = c.getString(4);
+            info.address = c.getString(5);
+            info.website = c.getString(6);
+            info.email = c.getString(7);
+            info.verified = c.getInt(8) == 1;
+            info.spamScore = c.getInt(9);
+            info.source = c.getString(10);
+            return true;
+        }
+    }
+
     public CallerInfo lookupOffline(String rawPhone) {
         String norm = LocalDatasetFilterAi.normalizePhone(rawPhone, "EG");
         if (norm == null) norm = rawPhone;
@@ -339,26 +360,14 @@ public class KashifDbHelper extends SQLiteOpenHelper {
         info.city = LocalDatasetFilterAi.inferCity(norm, "");
         info.category = "personal";
 
-        try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT name_ar,name_en,category,carrier,city,address,website,email,verified,spam_score,source FROM callers_cache WHERE phone = ?",
-                new String[]{norm})) {
-            if (c.moveToFirst()) {
-                info.nameAr = c.getString(0);
-                info.nameEn = c.getString(1);
-                info.category = c.getString(2);
-                if (c.getString(3) != null && !c.getString(3).isEmpty()) info.carrier = c.getString(3);
-                if (c.getString(4) != null && !c.getString(4).isEmpty()) info.city = c.getString(4);
-                info.address = c.getString(5);
-                info.website = c.getString(6);
-                info.email = c.getString(7);
-                info.verified = c.getInt(8) == 1;
-                info.spamScore = c.getInt(9);
-                info.source = c.getString(10);
-            }
+        SQLiteDatabase db = getReadableDatabase();
+        // The last fully published server directory takes precedence over the bundled/local cache.
+        if (!fillCallerInfoFromTable(db, "cloud_directory_cache", norm, info)) {
+            fillCallerInfoFromTable(db, "callers_cache", norm, info);
         }
 
         // Attach notes count + latest AI summary preview for the incoming call overlay!
-        try (Cursor nc = getReadableDatabase().rawQuery(
+        try (Cursor nc = db.rawQuery(
                 "SELECT summary_text FROM call_notes WHERE phone = ? ORDER BY created_at DESC",
                 new String[]{norm})) {
             info.notesCount = nc.getCount();
@@ -372,11 +381,15 @@ public class KashifDbHelper extends SQLiteOpenHelper {
     public List<CallerInfo> searchCallers(String query, int limit) {
         List<CallerInfo> out = new ArrayList<>();
         String like = "%" + (query == null ? "" : query.trim()) + "%";
+        String sql = "SELECT phone,name_ar,name_en,category,carrier,city,verified,spam_score,source FROM cloud_directory_cache "
+                + "WHERE phone LIKE ? OR name_ar LIKE ? OR name_en LIKE ? "
+                + "UNION ALL "
+                + "SELECT phone,name_ar,name_en,category,carrier,city,verified,spam_score,source FROM callers_cache "
+                + "WHERE (phone LIKE ? OR name_ar LIKE ? OR name_en LIKE ?) "
+                + "AND phone NOT IN (SELECT phone FROM cloud_directory_cache) "
+                + "ORDER BY verified DESC, spam_score DESC LIMIT " + Math.max(1, Math.min(limit, 500));
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT phone,name_ar,name_en,category,carrier,city,verified,spam_score,source FROM callers_cache "
-                        + "WHERE phone LIKE ? OR name_ar LIKE ? OR name_en LIKE ? "
-                        + "ORDER BY verified DESC, spam_score DESC LIMIT " + limit,
-                new String[]{like, like, like})) {
+                sql, new String[]{like, like, like, like, like, like})) {
             while (c.moveToNext()) {
                 CallerInfo ci = new CallerInfo();
                 ci.phone = c.getString(0);
