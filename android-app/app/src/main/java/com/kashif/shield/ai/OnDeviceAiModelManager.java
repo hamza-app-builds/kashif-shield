@@ -11,6 +11,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
 
 /**
  * 100% Honest & SHA-256 Verified On-Device AI Model Manager (Zero Paid Cloud APIs):
