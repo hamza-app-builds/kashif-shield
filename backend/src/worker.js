@@ -1096,6 +1096,16 @@ async function handleAdminReviewSubmission(request, env) {
   return jsonResponse({ ok: true, submission_id: id, decision });
 }
 
+async function handleAdminAudit(request, env, url) {
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10)));
+  const rows = await env.DB.prepare(
+    'SELECT id, action, entity_type, entity_id, details_json, created_at FROM admin_audit_logs ORDER BY id DESC LIMIT ?'
+  ).bind(limit).all();
+  return jsonResponse({ logs: rows.results || [] });
+}
+
 async function handleAdminAnalytics(request, env) {
   if (!isAdminAuthorized(request, env)) return jsonResponse({ error: 'غير مصرح' }, 401);
 
@@ -1580,6 +1590,7 @@ export default {
       if (path === '/api/v1/admin/submissions' && method === 'GET') return await handleAdminListSubmissions(request, env, url);
       if (path === '/api/v1/admin/submissions/review' && method === 'POST') return await handleAdminReviewSubmission(request, env);
       if (path === '/api/v1/admin/analytics' && method === 'GET') return await handleAdminAnalytics(request, env);
+      if (path === '/api/v1/admin/audit' && method === 'GET') return await handleAdminAudit(request, env, url);
       if (path === '/api/v1/sync/delta' && method === 'GET') return await handleSyncDelta(env);
 
       // Family AI Shield + Push Token Registration + Remote Hangup (all BOLA-protected!)
