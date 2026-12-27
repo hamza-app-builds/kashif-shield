@@ -1063,26 +1063,35 @@ public class MainActivity extends Activity {
                         String snapshotId = manifest.getString("snapshot_id");
                         int pageCount = manifest.optInt("page_count", 0);
                         int expectedCount = manifest.optInt("count", 0);
-                        int totalSaved = 0;
-                        for (int pageIndex = 0; pageIndex < pageCount; pageIndex++) {
-                            JSONObject page = api.fetchDeltaSyncPage(snapshotId, pageIndex);
-                            if (page.has("error")) {
-                                throw new IllegalStateException(page.optString("error", "تعذر تنزيل صفحة البيانات"));
-                            }
-                            LocalDatasetFilterAi.FilterReport rep = LocalDatasetFilterAi.filterRawContent(
-                                    page.toString(), "EG", "cloudflare_delta");
-                            totalSaved += db.upsertFilteredRecords(rep.records);
-                            final int completed = pageIndex + 1;
-                            final int savedSoFar = totalSaved;
+                        if (snapshotId.equals(prefs.getLastDirectorySnapshotId())) {
+                            final int localCount = db.getTotalCachedCallersCount();
                             mainHandler.post(() -> filterStatsTv.setText(
-                                    "☁️ تنزيل ومراجعة البيانات محلياً: " + completed + "/" + pageCount
-                                            + " صفحة — تم حفظ " + savedSoFar + " رقم."));
+                                    "✅ جهازك على أحدث نسخة من دليل الأرقام (" + expectedCount
+                                            + " سجل). لم يتم تنزيل بيانات إضافية لتوفير باقة الإنترنت."));
+                        } else {
+                            int totalSaved = 0;
+                            for (int pageIndex = 0; pageIndex < pageCount; pageIndex++) {
+                                JSONObject page = api.fetchDeltaSyncPage(snapshotId, pageIndex);
+                                if (page.has("error")) {
+                                    throw new IllegalStateException(page.optString("error", "تعذر تنزيل صفحة البيانات"));
+                                }
+                                LocalDatasetFilterAi.FilterReport rep = LocalDatasetFilterAi.filterRawContent(
+                                        page.toString(), "EG", "cloudflare_delta");
+                                totalSaved += db.upsertFilteredRecords(rep.records);
+                                final int completed = pageIndex + 1;
+                                final int savedSoFar = totalSaved;
+                                mainHandler.post(() -> filterStatsTv.setText(
+                                        "☁️ تنزيل ومراجعة البيانات محلياً: " + completed + "/" + pageCount
+                                                + " صفحة — تم حفظ " + savedSoFar + " رقم."));
+                            }
+                            // Commit the snapshot marker only after every page was fetched and stored.
+                            prefs.setLastDirectorySnapshotId(snapshotId);
+                            final int finalSaved = totalSaved;
+                            mainHandler.post(() -> filterStatsTv.setText(
+                                    "✅ اكتملت المزامنة المجزأة: " + finalSaved + " رقم محفوظ أو محدث من أصل "
+                                            + expectedCount + " سجل.\nالنسخة: " + snapshotId
+                                            + " — يمكنك الآن استخدام الدليل دون إنترنت."));
                         }
-                        final int finalSaved = totalSaved;
-                        mainHandler.post(() -> filterStatsTv.setText(
-                                "✅ اكتملت المزامنة المجزأة: " + finalSaved + " رقم محفوظ أو محدث من أصل "
-                                        + expectedCount + " سجل.\nالنسخة: " + snapshotId
-                                        + " — يمكنك الآن استخدام الدليل دون إنترنت."));
                     } else {
                         // Backward compatibility with an older Worker that has no paged manifest.
                         JSONObject legacyPack = api.fetchDeltaSyncPack();
