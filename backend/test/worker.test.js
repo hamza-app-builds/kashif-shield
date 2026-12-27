@@ -631,4 +631,45 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.8.0 Security & AP
     assert.equal(restored.data.spam_score, 0);
     assert.equal(restored.data.category, 'personal');
   });
+
+  await t.test('11. Admin dataset rollback restores the directory and writes audit records', async () => {
+    const upload = await req(env, '/api/v1/admin/datasets/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: JSON.stringify({
+        name: 'Rollback fixture',
+        source: 'https://example.org/rollback-fixture',
+        license: 'CC0 test fixture',
+        format: 'json',
+        records: [{ phone: '01077778888', name_ar: 'اختبار التراجع', category: 'business', city: 'القاهرة' }],
+      }),
+    });
+    assert.equal(upload.status, 200);
+    const before = await req(env, '/api/v1/lookup?phone=01077778888');
+    assert.equal(before.data.found, true);
+
+    const rollback = await req(env, '/api/v1/admin/datasets/' + upload.data.dataset_id, {
+      method: 'DELETE',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(rollback.status, 200);
+    assert.equal(rollback.data.removed, 1);
+
+    const after = await req(env, '/api/v1/lookup?phone=01077778888');
+    assert.equal(after.data.found, false);
+
+    const audit = await req(env, '/api/v1/admin/audit?limit=20', {
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+    });
+    assert.equal(audit.status, 200);
+    assert.ok(audit.data.logs.some(x => x.action === 'dataset.rollback'));
+
+    const rebuild = await req(env, '/api/v1/admin/datasets/rebuild-snapshot', {
+      method: 'POST',
+      headers: { 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: '{}',
+    });
+    assert.equal(rebuild.status, 200);
+    assert.equal(rebuild.data.snapshot.published, true);
+  });
 });
