@@ -1761,7 +1761,7 @@ export default {
       }
 
       if (path === '/api/v1/health' && method === 'GET') {
-        return jsonResponse({ status: 'ok', service: 'kashif-shield-api', version: '2.8.0', region: 'edge-mena', time: nowSec() });
+        return jsonResponse({ status: 'ok', service: 'kashif-shield-api', version: '2.9.0', region: 'edge-mena', time: nowSec() });
       }
       if (path === '/api/v1/auth/otp/request' && method === 'POST') return await handleAuthOtpRequest(request, env);
       if (path === '/api/v1/auth/otp/verify' && method === 'POST') return await handleAuthOtpVerify(request, env);
