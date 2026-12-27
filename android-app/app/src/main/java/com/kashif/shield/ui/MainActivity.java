@@ -1078,8 +1078,9 @@ public class MainActivity extends Activity {
                                     "☁️ تنزيل ومراجعة البيانات محلياً: " + completed + "/" + pageCount
                                             + " صفحة — تم حفظ " + savedSoFar + " رقم."));
                         }
+                        final int finalSaved = totalSaved;
                         mainHandler.post(() -> filterStatsTv.setText(
-                                "✅ اكتملت المزامنة المجزأة: " + totalSaved + " رقم محفوظ أو محدث من أصل "
+                                "✅ اكتملت المزامنة المجزأة: " + finalSaved + " رقم محفوظ أو محدث من أصل "
                                         + expectedCount + " سجل.\nالنسخة: " + snapshotId
                                         + " — يمكنك الآن استخدام الدليل دون إنترنت."));
                     } else {
