@@ -633,6 +633,7 @@ async function handleAdminDatasetPreview(request, env) {
 async function handleAdminDatasetUpload(request, env) {
   const adminErr = requireAdminError(request, env);
   if (adminErr) return adminErr;
+  if (!env.ASSETS_BUCKET) return jsonResponse({ error: 'يلزم ربط R2 قبل نشر قاعدة بيانات للعملاء؛ لم يتم حفظ أي تغيير.' }, 503);
   let body;
   try { body = await request.json(); } catch { return jsonResponse({ error: 'صيغة الطلب JSON غير صحيحة' }, 400); }
   const input = readAdminDatasetRows(body, env);
@@ -753,6 +754,7 @@ async function handleAdminListDatasets(request, env) {
 async function handleAdminDeleteDataset(request, env, datasetId) {
   const adminErr = requireAdminError(request, env);
   if (adminErr) return adminErr;
+  if (!env.ASSETS_BUCKET) return jsonResponse({ error: 'يلزم ربط R2 قبل التراجع حتى لا تنقطع مزامنة العملاء.' }, 503);
   const dataset = await env.DB.prepare("SELECT id, name, status FROM datasets WHERE id = ?").bind(datasetId).first();
   if (!dataset) return jsonResponse({ error: 'قاعدة البيانات غير موجودة' }, 404);
   if (dataset.status === 'rolled_back') return jsonResponse({ ok: true, rolled_back: datasetId, already_rolled_back: true });
