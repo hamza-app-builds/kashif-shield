@@ -176,6 +176,18 @@ public class CloudflareApiClient {
         return get("/api/v1/sync/delta");
     }
 
+    public JSONObject fetchDeltaSyncManifest() throws Exception {
+        return get("/api/v1/sync/delta?manifest=1");
+    }
+
+    public JSONObject fetchDeltaSyncPage(String snapshotId, int pageIndex) throws Exception {
+        if (snapshotId == null || snapshotId.trim().isEmpty() || pageIndex < 0) {
+            throw new IllegalArgumentException("بيانات صفحة المزامنة غير صالحة");
+        }
+        return get("/api/v1/sync/delta?snapshot_id=" + enc(snapshotId)
+                + "&page=" + pageIndex);
+    }
+
     public JSONObject fetchLatestAppVersion() throws Exception {
         return get("/api/v1/store/latest?slug=kashif-shield");
     }
