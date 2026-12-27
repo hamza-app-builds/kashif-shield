@@ -160,6 +160,13 @@
     $('dataset-list').replaceChildren(makeTable(['اسم القاعدة','المصدر','الترخيص','السجلات','الحالة','تاريخ الرفع','إجراء'],rows));setConnected(true);
   }
   $('reload-datasets').addEventListener('click',()=>loadDatasets().catch(showError));
+  $('rebuild-snapshot').addEventListener('click',async()=>{
+    if(!confirm('سيعيد الخادم إنشاء لقطة كاملة من قاعدة الأرقام الحالية لتوزيعها على جميع العملاء. متابعة؟'))return;
+    try{
+      const d=await api('/api/v1/admin/datasets/rebuild-snapshot',{method:'POST',body:'{}'});
+      msg('dataset-message','تم تحديث حزمة المزامنة. السجلات المنشورة: '+(d.snapshot?.count??0),'success');
+    }catch(e){msg('dataset-message',e.message,'error');}
+  });
 
   async function loadModeration(){
     const d=await api('/api/v1/admin/submissions?status=pending');
