@@ -1275,8 +1275,17 @@ async function handleAuthOtpVerify(request, env, preParsedBody = null) {
     return jsonResponse({ error: 'كود التحقق غير صحيح' }, 401);
   }
 
-  // Consume OTP atomically
-  await env.DB.prepare(`UPDATE auth_otps SET consumed = 1 WHERE id = ?`).bind(otpId).run();
+  // Atomically consume the challenge. A conditional UPDATE prevents two concurrent
+  // verification requests from both passing the earlier SELECT and minting sessions.
+  const consumed = await env.DB.prepare(
+    `UPDATE auth_otps
+     SET consumed = 1
+     WHERE id = ? AND consumed = 0 AND attempts < max_attempts AND expires_at >= ?`
+  ).bind(otpId, now).run();
+  const consumedRows = Number(consumed?.meta?.changes ?? consumed?.meta?.rows_written ?? 0);
+  if (consumedRows !== 1) {
+    return jsonResponse({ error: 'كود التحقق استُخدم بالفعل أو انتهت صلاحيته — اطلب كوداً جديداً' }, 409);
+  }
 
   // Upsert verified phone ownership account
   await env.DB.prepare(
