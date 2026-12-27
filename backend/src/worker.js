@@ -457,95 +457,153 @@ function readAdminDatasetRows(body, env) {
 }
 
 async function publishCurrentDirectorySnapshot(env, datasetId, datasetName) {
-  if (!env.ASSETS_BUCKET) return { published: false, count: 0, reason: 'R2 unavailable' };
+  if (!env.ASSETS_BUCKET) return { published: false, building: false, count: 0, reason: 'R2 unavailable' };
   const totalRow = await env.DB.prepare(
     'SELECT COUNT(*) AS total FROM phone_records WHERE unlisted = 0'
   ).first();
   const total = Number(totalRow?.total) || 0;
   const maxRecords = 100000;
-  const pageSize = 500;
+  const pageSize = 2000;
   if (total > maxRecords) {
-    return { published: false, count: total, limit: maxRecords, reason: 'directory exceeds paged snapshot safety limit' };
+    return { published: false, building: false, count: total, limit: maxRecords, reason: 'directory exceeds paged snapshot safety limit' };
   }
 
   const snapshotId = randomId('snap');
-  const pageCount = Math.ceil(total / pageSize);
-  let cursor = '';
-  let written = 0;
-  let firstLegacyRecords = [];
-  for (let pageIndex = 0; pageIndex < pageCount; pageIndex++) {
-    const result = await env.DB.prepare(
-      `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, report_count, updated_at
-       FROM phone_records
-       WHERE unlisted = 0 AND phone > ?
-       ORDER BY phone
-       LIMIT ?`
-    ).bind(cursor, pageSize).all();
-    const records = result.results || [];
-    if (!records.length) break;
-    cursor = String(records[records.length - 1].phone || '');
-    if (firstLegacyRecords.length < 10000) firstLegacyRecords.push(...records.slice(0, 10000 - firstLegacyRecords.length));
-    const pagePack = {
-      snapshot_id: snapshotId,
-      page_index: pageIndex,
-      page_count: pageCount,
-      generated_at: nowSec(),
-      count: records.length,
-      records,
-      snapshot: true,
-    };
-    await env.ASSETS_BUCKET.put(
-      `delta-packs/${snapshotId}/page-${String(pageIndex).padStart(5, '0')}.json`,
-      JSON.stringify(pagePack),
-      { httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=31536000, immutable' } }
-    );
-    written += records.length;
-  }
-
-  if (written !== total) {
-    // Do not publish the new manifest: clients keep using the previous complete snapshot.
-    return { published: false, count: written, expected_count: total, reason: 'snapshot changed while paging; retry rebuild' };
-  }
-
-  const manifest = {
-    manifest: true,
-    snapshot: true,
+  const state = {
     snapshot_id: snapshotId,
-    generated_at: nowSec(),
-    count: total,
-    page_size: pageSize,
-    page_count: pageCount,
-    pages_key_prefix: `delta-packs/${snapshotId}/`,
-  };
-  const manifestBody = JSON.stringify(manifest);
-  // Keep an immutable per-snapshot manifest so an in-progress client can finish
-  // downloading an older snapshot even after a newer one becomes current.
-  await env.ASSETS_BUCKET.put(`delta-packs/${snapshotId}/manifest.json`, manifestBody, {
-    httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=31536000, immutable' }
-  });
-  // Publish the global pointer only after every page and its manifest are ready.
-  await env.ASSETS_BUCKET.put('delta-packs/latest-manifest.json', manifestBody, {
-    httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=60' }
-  });
-
-  // Keep a bounded legacy payload for older app versions; new versions use the manifest API.
-  const legacy = {
     dataset_id: datasetId || 'directory_snapshot',
     name: datasetName || 'Kashif Shield Global Directory',
-    generated_at: manifest.generated_at,
-    count: firstLegacyRecords.length,
-    records: firstLegacyRecords,
-    snapshot: true,
-    truncated_at_10000: total > firstLegacyRecords.length,
-    manifest_available: true,
+    created_at: nowSec(),
+    count: total,
+    page_size: pageSize,
+    page_count: Math.ceil(total / pageSize),
+    next_page: 0,
+    cursor: '',
+    written: 0,
+    building: true,
+    published: false,
   };
-  await env.ASSETS_BUCKET.put('delta-packs/latest.json', JSON.stringify(legacy), {
-    httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=300' }
+  await env.ASSETS_BUCKET.put(`delta-packs/${snapshotId}/build-state.json`, JSON.stringify(state), {
+    httpMetadata: { contentType: 'application/json', cacheControl: 'no-store' }
   });
-  await env.ASSETS_BUCKET.put('delta-packs/snapshot.json', JSON.stringify(legacy), {
-    httpMetadata: { contentType: 'application/json' }
+
+  if (state.page_count === 0) {
+    const manifest = {
+      manifest: true, snapshot: true, snapshot_id: snapshotId,
+      generated_at: nowSec(), count: 0, page_size: pageSize, page_count: 0,
+      pages_key_prefix: `delta-packs/${snapshotId}/`,
+    };
+    const body = JSON.stringify(manifest);
+    await env.ASSETS_BUCKET.put(`delta-packs/${snapshotId}/manifest.json`, body);
+    await env.ASSETS_BUCKET.put('delta-packs/latest-manifest.json', body);
+    const legacy = { dataset_id: state.dataset_id, name: state.name, generated_at: manifest.generated_at,
+      count: 0, records: [], snapshot: true, truncated_at_10000: false, manifest_available: true };
+    await env.ASSETS_BUCKET.put('delta-packs/latest.json', JSON.stringify(legacy));
+    await env.ASSETS_BUCKET.put('delta-packs/snapshot.json', JSON.stringify(legacy));
+    state.building = false;
+    state.published = true;
+    state.completed_at = nowSec();
+    await env.ASSETS_BUCKET.put(`delta-packs/${snapshotId}/build-state.json`, JSON.stringify(state));
+  }
+  return state;
+}
+
+async function advanceDirectorySnapshotBuild(env, snapshotId) {
+  if (!env.ASSETS_BUCKET) return { error: 'R2 غير مربوط بالخادم' };
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(snapshotId || '')) return { error: 'معرّف لقطة غير صالح' };
+  const stateKey = `delta-packs/${snapshotId}/build-state.json`;
+  const stateObj = await env.ASSETS_BUCKET.get(stateKey);
+  if (!stateObj) return { error: 'مهمة بناء اللقطة غير موجودة' };
+  const state = safeJsonParse(await new Response(stateObj.body).text(), null);
+  if (!state || state.snapshot_id !== snapshotId) return { error: 'حالة بناء اللقطة غير صالحة' };
+  if (state.published) return state;
+  if (!state.building) return { error: state.error || 'مهمة بناء اللقطة متوقفة' };
+
+  const result = await env.DB.prepare(
+    `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, report_count, updated_at
+     FROM phone_records
+     WHERE unlisted = 0 AND phone > ?
+     ORDER BY phone
+     LIMIT ?`
+  ).bind(state.cursor || '', state.page_size).all();
+  const records = result.results || [];
+  if (!records.length) {
+    state.building = false;
+    state.error = 'تغير عدد السجلات أثناء بناء اللقطة؛ لم يتم نشر نسخة غير مكتملة. ابدأ إعادة البناء.';
+    await env.ASSETS_BUCKET.put(stateKey, JSON.stringify(state));
+    return { error: state.error, state };
+  }
+
+  const pageIndex = state.next_page;
+  const pagePack = {
+    snapshot_id: snapshotId,
+    page_index: pageIndex,
+    page_count: state.page_count,
+    generated_at: state.created_at,
+    count: records.length,
+    records,
+    snapshot: true,
+  };
+  await env.ASSETS_BUCKET.put(
+    `delta-packs/${snapshotId}/page-${String(pageIndex).padStart(5, '0')}.json`,
+    JSON.stringify(pagePack),
+    { httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=31536000, immutable' } }
+  );
+  state.cursor = String(records[records.length - 1].phone || '');
+  state.next_page++;
+  state.written += records.length;
+
+  if (state.next_page >= state.page_count) {
+    const currentTotalRow = await env.DB.prepare(
+      'SELECT COUNT(*) AS total FROM phone_records WHERE unlisted = 0'
+    ).first();
+    const currentTotal = Number(currentTotalRow?.total) || 0;
+    if (state.written !== state.count || currentTotal !== state.count) {
+      state.building = false;
+      state.error = 'تغير الدليل أثناء بناء اللقطة؛ لم يتم نشر نسخة غير متطابقة. أعد بناء اللقطة.';
+      await env.ASSETS_BUCKET.put(stateKey, JSON.stringify(state));
+      return { error: state.error, state };
+    }
+
+    const manifest = {
+      manifest: true, snapshot: true, snapshot_id: snapshotId,
+      generated_at: nowSec(), count: state.count, page_size: state.page_size,
+      page_count: state.page_count, pages_key_prefix: `delta-packs/${snapshotId}/`,
+    };
+    const manifestBody = JSON.stringify(manifest);
+    await env.ASSETS_BUCKET.put(`delta-packs/${snapshotId}/manifest.json`, manifestBody, {
+      httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=31536000, immutable' }
+    });
+    // Publish the current pointer only after every page and the immutable manifest are ready.
+    await env.ASSETS_BUCKET.put('delta-packs/latest-manifest.json', manifestBody, {
+      httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=60' }
+    });
+
+    const legacyResult = await env.DB.prepare(
+      `SELECT phone, country, name_ar, name_en, category, carrier, city, address, website, email, verified, trust_score, spam_score, report_count, updated_at
+       FROM phone_records WHERE unlisted = 0 ORDER BY phone LIMIT 10000`
+    ).all();
+    const legacyRecords = legacyResult.results || [];
+    const legacy = {
+      dataset_id: state.dataset_id, name: state.name, generated_at: manifest.generated_at,
+      count: legacyRecords.length, records: legacyRecords, snapshot: true,
+      truncated_at_10000: state.count > legacyRecords.length, manifest_available: true,
+    };
+    await env.ASSETS_BUCKET.put('delta-packs/latest.json', JSON.stringify(legacy), {
+      httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=300' }
+    });
+    await env.ASSETS_BUCKET.put('delta-packs/snapshot.json', JSON.stringify(legacy), {
+      httpMetadata: { contentType: 'application/json' }
+    });
+    state.building = false;
+    state.published = true;
+    state.completed_at = nowSec();
+  }
+
+  await env.ASSETS_BUCKET.put(stateKey, JSON.stringify(state), {
+    httpMetadata: { contentType: 'application/json', cacheControl: 'no-store' }
   });
-  return { published: true, snapshot_id: snapshotId, count: total, page_size: pageSize, page_count: pageCount, truncated: false };
+  return state;
 }
 
 async function handleAdminDatasetPreview(request, env) {
@@ -665,12 +723,22 @@ async function handleAdminRebuildSnapshot(request, env) {
   const adminErr = requireAdminError(request, env);
   if (adminErr) return adminErr;
   const snapshot = await publishCurrentDirectorySnapshot(env, 'manual_rebuild', 'Manual directory rebuild');
-  if (!snapshot.published) {
-    return jsonResponse({ error: 'تعذر نشر لقطة مزامنة مكتملة. لم يتم تغيير مؤشر النسخة الحالية.', snapshot }, 409);
+  if (!snapshot.building && !snapshot.published) {
+    return jsonResponse({ error: 'تعذر بدء بناء لقطة المزامنة.', snapshot }, 409);
   }
   await env.DB.prepare(
     'INSERT INTO admin_audit_logs (action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?)'
-  ).bind('directory.rebuild', 'directory', 'current', JSON.stringify(snapshot), nowSec()).run();
+  ).bind('directory.rebuild.started', 'directory', snapshot.snapshot_id, JSON.stringify(snapshot), nowSec()).run();
+  return jsonResponse({ ok: true, snapshot });
+}
+
+async function handleAdminSnapshotNext(request, env) {
+  const adminErr = requireAdminError(request, env);
+  if (adminErr) return adminErr;
+  let body;
+  try { body = await request.json(); } catch { return jsonResponse({ error: 'صيغة الطلب JSON غير صحيحة' }, 400); }
+  const snapshot = await advanceDirectorySnapshotBuild(env, String(body.snapshot_id || ''));
+  if (snapshot.error) return jsonResponse({ error: snapshot.error, snapshot: snapshot.state || null }, 409);
   return jsonResponse({ ok: true, snapshot });
 }
 
@@ -1787,6 +1855,7 @@ export default {
       // Admin External Dataset Ingestion, Moderation Queue & Live Usage Analytics
       if (path === '/api/v1/admin/datasets/preview' && method === 'POST') return await handleAdminDatasetPreview(request, env);
       if (path === '/api/v1/admin/datasets/rebuild-snapshot' && method === 'POST') return await handleAdminRebuildSnapshot(request, env);
+      if (path === '/api/v1/admin/datasets/snapshot/next' && method === 'POST') return await handleAdminSnapshotNext(request, env);
       if (path === '/api/v1/admin/datasets/upload' && method === 'POST') return await handleAdminDatasetUpload(request, env);
       if (path === '/api/v1/admin/datasets' && method === 'GET') return await handleAdminListDatasets(request, env);
       if (path.startsWith('/api/v1/admin/datasets/') && method === 'DELETE') {
