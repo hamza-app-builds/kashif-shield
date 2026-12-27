@@ -100,6 +100,20 @@ async function req(env, urlPath, options = {}) {
   return { status: res.status, data };
 }
 
+async function finishSnapshot(env, started) {
+  let current = started;
+  while (current && current.building && !current.published) {
+    const step = await req(env, '/api/v1/admin/datasets/snapshot/next', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'secret-admin-key-2026-prod' },
+      body: JSON.stringify({ snapshot_id: current.snapshot_id }),
+    });
+    assert.equal(step.status, 200);
+    current = step.data.snapshot;
+  }
+  return current;
+}
+
 /**
  * Helper: authenticates a phone + device via the REAL 2-step OTP flow.
  */
@@ -279,6 +293,9 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.9.0 Security & AP
     assert.equal(scamLookup.data.category, 'scam');
     assert.ok(scamLookup.data.spam_score >= 85);
 
+    const completedUploadSnapshot = await finishSnapshot(env, data.global_snapshot);
+    assert.equal(completedUploadSnapshot.published, true);
+
     const delta = await req(env, '/api/v1/sync/delta');
     assert.equal(delta.status, 200);
     assert.equal(delta.data.count, 3);
@@ -287,7 +304,7 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.9.0 Security & AP
     assert.equal(manifest.status, 200);
     assert.equal(manifest.data.manifest, true);
     assert.equal(manifest.data.count, 3);
-    assert.equal(manifest.data.page_size, 500);
+    assert.equal(manifest.data.page_size, 2000);
     assert.equal(manifest.data.page_count, 1);
 
     const page = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=0');
@@ -689,7 +706,8 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.9.0 Security & AP
       body: '{}',
     });
     assert.equal(rebuild.status, 200);
-    assert.equal(rebuild.data.snapshot.published, true);
+    const completedRollbackSnapshot = await finishSnapshot(env, rebuild.data.snapshot);
+    assert.equal(completedRollbackSnapshot.published, true);
   });
 
   await t.test('12. Overlapping dataset rollback must happen newest-first', async () => {
@@ -785,19 +803,21 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.9.0 Security & AP
       body: '{}',
     });
     assert.equal(rebuilt.status, 200);
-    assert.equal(rebuilt.data.snapshot.published, true);
-    assert.ok(rebuilt.data.snapshot.count >= 501);
-    assert.equal(rebuilt.data.snapshot.page_size, 500);
-    assert.equal(rebuilt.data.snapshot.page_count, Math.ceil(rebuilt.data.snapshot.count / 500));
+    assert.equal(rebuilt.data.snapshot.building, true);
+    const completedBuild = await finishSnapshot(env, rebuilt.data.snapshot);
+    assert.equal(completedBuild.published, true);
+    assert.ok(completedBuild.count >= 501);
+    assert.equal(completedBuild.page_size, 2000);
+    assert.equal(completedBuild.page_count, Math.ceil(completedBuild.count / 2000));
 
     const manifest = await req(env, '/api/v1/sync/delta?manifest=1');
     assert.equal(manifest.status, 200);
-    assert.equal(manifest.data.count, rebuilt.data.snapshot.count);
-    assert.equal(manifest.data.page_count, rebuilt.data.snapshot.page_count);
+    assert.equal(manifest.data.count, completedBuild.count);
+    assert.equal(manifest.data.page_count, completedBuild.page_count);
 
     const first = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=0');
     assert.equal(first.status, 200);
-    assert.equal(first.data.records.length, 500);
+    assert.equal(first.data.records.length, 2000);
 
     const second = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=1');
     assert.equal(second.status, 200);
@@ -811,6 +831,8 @@ test('Production-Mode (REQUIRE_DEVICE_AUTH=1) Kashif Shield v2.9.0 Security & AP
     });
     assert.equal(rebuiltAgain.status, 200);
     assert.notEqual(rebuiltAgain.data.snapshot.snapshot_id, manifest.data.snapshot_id);
+    const completedAgain = await finishSnapshot(env, rebuiltAgain.data.snapshot);
+    assert.equal(completedAgain.published, true);
     const oldSnapshotPage = await req(env, '/api/v1/sync/delta?snapshot_id=' + manifest.data.snapshot_id + '&page=1');
     assert.equal(oldSnapshotPage.status, 200, 'in-flight clients can finish reading their immutable snapshot');
 
