@@ -518,7 +518,12 @@ async function publishCurrentDirectorySnapshot(env, datasetId, datasetName) {
     pages_key_prefix: `delta-packs/${snapshotId}/`,
   };
   const manifestBody = JSON.stringify(manifest);
-  // Publish the pointer only after every page has been written.
+  // Keep an immutable per-snapshot manifest so an in-progress client can finish
+  // downloading an older snapshot even after a newer one becomes current.
+  await env.ASSETS_BUCKET.put(`delta-packs/${snapshotId}/manifest.json`, manifestBody, {
+    httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=31536000, immutable' }
+  });
+  // Publish the global pointer only after every page and its manifest are ready.
   await env.ASSETS_BUCKET.put('delta-packs/latest-manifest.json', manifestBody, {
     httpMetadata: { contentType: 'application/json', cacheControl: 'public, max-age=60' }
   });
@@ -736,8 +741,14 @@ async function handleSyncDelta(env, url) {
   const snapshotId = String(url.searchParams.get('snapshot_id') || '');
   const pageParam = url.searchParams.get('page');
   if (env.ASSETS_BUCKET && (manifestOnly || pageParam !== null)) {
-    const manifestObj = await env.ASSETS_BUCKET.get('delta-packs/latest-manifest.json');
-    if (!manifestObj) return jsonResponse({ error: 'لا توجد لقطة مزامنة منشورة بعد' }, 404);
+    if (!manifestOnly && !/^[A-Za-z0-9_-]{1,80}$/.test(snapshotId)) {
+      return jsonResponse({ error: 'معرّف نسخة المزامنة غير صالح' }, 400);
+    }
+    const manifestKey = manifestOnly
+      ? 'delta-packs/latest-manifest.json'
+      : `delta-packs/${snapshotId}/manifest.json`;
+    const manifestObj = await env.ASSETS_BUCKET.get(manifestKey);
+    if (!manifestObj) return jsonResponse({ error: 'نسخة المزامنة المطلوبة غير موجودة أو انتهت صلاحيتها' }, 404);
     const manifest = safeJsonParse(await new Response(manifestObj.body).text(), null);
     if (!manifest || manifest.manifest !== true || manifest.snapshot !== true) {
       return jsonResponse({ error: 'بيانات فهرس المزامنة غير صالحة' }, 503);
@@ -745,18 +756,18 @@ async function handleSyncDelta(env, url) {
     if (manifestOnly) {
       return jsonResponse(manifest, 200, { 'Cache-Control': 'public, max-age=60' });
     }
-    if (snapshotId !== manifest.snapshot_id) {
-      return jsonResponse({ error: 'نسخة المزامنة تغيرت؛ أعد طلب الفهرس', code: 'SNAPSHOT_EXPIRED' }, 409);
+    if (manifest.snapshot_id !== snapshotId) {
+      return jsonResponse({ error: 'معرّف نسخة المزامنة لا يطابق الفهرس' }, 400);
     }
     const pageIndex = Number(pageParam);
     if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= Number(manifest.page_count)) {
       return jsonResponse({ error: 'رقم صفحة المزامنة غير صالح' }, 400);
     }
-    const key = `delta-packs/${manifest.snapshot_id}/page-${String(pageIndex).padStart(5, '0')}.json`;
+    const key = `delta-packs/${snapshotId}/page-${String(pageIndex).padStart(5, '0')}.json`;
     const pageObj = await env.ASSETS_BUCKET.get(key);
     if (!pageObj) return jsonResponse({ error: 'صفحة المزامنة غير موجودة؛ أعد بناء اللقطة' }, 503);
     const pagePack = safeJsonParse(await new Response(pageObj.body).text(), null);
-    if (!pagePack || pagePack.snapshot_id !== manifest.snapshot_id || pagePack.page_index !== pageIndex || !Array.isArray(pagePack.records)) {
+    if (!pagePack || pagePack.snapshot_id !== snapshotId || pagePack.page_index !== pageIndex || !Array.isArray(pagePack.records)) {
       return jsonResponse({ error: 'صفحة المزامنة غير مكتملة أو غير صالحة' }, 503);
     }
     return jsonResponse(pagePack, 200, { 'Cache-Control': 'public, max-age=31536000, immutable' });
