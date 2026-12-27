@@ -5,11 +5,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.telephony.TelephonyManager;
 
+import com.kashif.shield.ai.LiveCallSpeechMonitor;
 import com.kashif.shield.data.KashifDbHelper;
 
 /**
  * Tracks call lifecycle (RINGING -> OFFHOOK -> IDLE) to drive SmartCallRecorder,
- * ActiveCallState (for OTP-in-Call Trap Guard), and FamilyShield remote command polling.
+ * LiveCallSpeechMonitor (real-time scam speech + transcript), ActiveCallState,
+ * and FamilyShield remote command polling.
  */
 public class PhoneStateReceiver extends BroadcastReceiver {
 
@@ -34,10 +36,13 @@ public class PhoneStateReceiver extends BroadcastReceiver {
                 phone = info.phone;
             }
             SmartCallRecorder.startIfEnabled(context, phone, ActiveCallState.getActiveCallerName());
+            LiveCallSpeechMonitor.startMonitoring(context);
             FamilyShieldController.startCommandPollingDuringCall(context);
         } else if (TelephonyManager.EXTRA_STATE_IDLE.equals(state)) {
             FamilyShieldController.stopCommandPolling();
-            SmartCallRecorder.stopAndSummarize(context, null);
+            LiveCallSpeechMonitor.stopMonitoring();
+            String liveTranscript = LiveCallSpeechMonitor.consumeAccumulatedTranscript();
+            SmartCallRecorder.stopAndSummarize(context, liveTranscript);
             ActiveCallState.onCallEnded();
         }
     }

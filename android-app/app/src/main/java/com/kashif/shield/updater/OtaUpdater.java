@@ -14,8 +14,8 @@ import org.json.JSONObject;
  */
 public class OtaUpdater {
 
-    public static final int CURRENT_VERSION_CODE = 3;
-    public static final String CURRENT_VERSION_NAME = "2.1.0";
+    public static final int CURRENT_VERSION_CODE = 4;
+    public static final String CURRENT_VERSION_NAME = "2.5.0";
 
     public static class UpdateInfo {
         public boolean updateAvailable;

@@ -74,4 +74,7 @@ public class SettingsStore {
 
     public boolean isArabicVoiceAlertEnabled() { return sp.getBoolean("arabic_voice_alert", true); }
     public void setArabicVoiceAlertEnabled(boolean v) { sp.edit().putBoolean("arabic_voice_alert", v).apply(); }
+
+    public String getFcmToken() { return sp.getString("fcm_token", ""); }
+    public void setFcmToken(String t) { sp.edit().putString("fcm_token", t == null ? "" : t).apply(); }
 }

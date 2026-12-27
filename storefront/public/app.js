@@ -8,10 +8,10 @@ const BUILTIN_APPS = [
     slug: 'kashif-shield',
     name_ar: 'كاشف شيلد — Kashif Shield',
     tagline_ar: 'كاشف المتصل والذكاء الاصطناعي المحلي ودرع الحماية العائلية',
-    description_ar: 'الإصدار v2.1.0 الكامل: كاشف متصل أوفلاين (108+ رقم)، سجل مكالماتك مع نوتس AI، تسجيل ثنائي الطرف مضاد للصمت (No-AEC + AGC + OEM)، 3 نغمات إنذار مخصصة + تنبيه عربي ناطق، فخ الـ OTP، درع العائلة، محاسب مصاريف، وقفل بالبصمة.',
-    latest_version: '2.1.0',
+    description_ar: 'الإصدار الاحترافي v2.5.0: شاشة اتصال بديلة كاملة (InCallService)، 161+ رقم عربي أوفلاين، نوتس AI + تشفير AES-256، تسجيل ثنائي الطرف (No-AEC+AGC+OEM)، كشف احتيال صوتي لحظي، 3 نغمات إنذار مخصصة، بطاقة QR لدرع العائلة، ومحاسب مصاريف بالرسوم البيانية.',
+    latest_version: '2.5.0',
     category: 'الحماية والاتصالات',
-    apk_download_url: './releases/kashif-shield-v2.1.0.apk',
+    apk_download_url: './releases/kashif-shield-v2.5.0.apk',
     downloads_count: 1,
   },
   {

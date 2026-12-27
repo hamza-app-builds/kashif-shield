@@ -1,5 +1,26 @@
 [
   {
+    "phone": "+212522588888",
+    "country": "MA",
+    "name_ar": "التجاري وفا بنك - المغرب",
+    "name_en": "Attijariwafa Bank Morocco",
+    "category": "bank",
+    "carrier": "",
+    "city": "الدار البيضاء",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Attijariwafa Bank Morocco",
+      "التجاري وفا بنك - المغرب"
+    ],
+    "updated_at": 1798355110
+  },
+  {
     "phone": "+96265600000",
     "country": "JO",
     "name_ar": "البنك العربي - الأردن",
@@ -18,7 +39,7 @@
       "Arab Bank Jordan",
       "البنك العربي - الأردن"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "+9651801801",
@@ -39,7 +60,7 @@
       "National Bank of Kuwait",
       "بنك الكويت الوطني NBK"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "+9651803333",
@@ -60,7 +81,7 @@
       "Kuwait Finance House",
       "بيت التمويل الكويتي KFH"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "+9661100",
@@ -81,7 +102,28 @@
       "Mobily Saudi Care",
       "خدمة عملاء موبايلي السعودية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "+9668001244040",
+    "country": "SA",
+    "name_ar": "البنك السعودي الأول SAB",
+    "name_en": "Saudi Awwal Bank",
+    "category": "bank",
+    "carrier": "",
+    "city": "الرياض",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Saudi Awwal Bank",
+      "البنك السعودي الأول SAB"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "+966900",
@@ -102,7 +144,7 @@
       "STC Saudi Care",
       "خدمة عملاء STC السعودية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "+966920000089",
@@ -123,7 +165,28 @@
       "Riyad Bank",
       "بنك الرياض - السعودية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "+966920000177",
+    "country": "SA",
+    "name_ar": "بنك الإنماء - السعودية",
+    "name_en": "Alinma Bank Saudi",
+    "category": "bank",
+    "carrier": "",
+    "city": "الرياض",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Alinma Bank Saudi",
+      "بنك الإنماء - السعودية"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "+966920001000",
@@ -144,7 +207,7 @@
       "Saudi National Bank",
       "البنك الأهلي السعودي SNB"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "+966920003344",
@@ -165,7 +228,28 @@
       "Al Rajhi Bank",
       "مصرف الراجحي - السعودية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "+966920009999",
+    "country": "SA",
+    "name_ar": "شركة أرامكس السعودية Aramex",
+    "name_en": "Aramex Saudi Arabia",
+    "category": "delivery",
+    "carrier": "",
+    "city": "الرياض",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.99,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Aramex Saudi Arabia",
+      "شركة أرامكس السعودية Aramex"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "+966920022222",
@@ -186,7 +270,7 @@
       "Saudia Airlines",
       "الخطوط السعودية Saudia"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "+966959",
@@ -207,7 +291,49 @@
       "Zain KSA Care",
       "خدمة عملاء زين السعودية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "+96824795555",
+    "country": "OM",
+    "name_ar": "بنك مسقط - عُمان",
+    "name_en": "Bank Muscat Oman",
+    "category": "bank",
+    "carrier": "",
+    "city": "مسقط",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Bank Muscat Oman",
+      "بنك مسقط - عُمان"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "+971600502030",
+    "country": "AE",
+    "name_ar": "بنك أبوظبي التجاري ADCB UAE",
+    "name_en": "ADCB UAE Official",
+    "category": "bank",
+    "carrier": "",
+    "city": "أبوظبي",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "ADCB UAE Official",
+      "بنك أبوظبي التجاري ADCB UAE"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "+971600525500",
@@ -228,7 +354,7 @@
       "First Abu Dhabi Bank",
       "بنك أبوظبي الأول FAB UAE"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "+971600540000",
@@ -249,7 +375,30 @@
       "Emirates NBD",
       "بنك الإمارات دبي الوطني"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "+971600544000",
+    "country": "AE",
+    "name_ar": "بنك دبي الإسلامي DIB",
+    "name_en": "Dubai Islamic Bank",
+    "category": "bank",
+    "carrier": "",
+    "city": "دبي",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "DIB",
+      "Dubai Islamic Bank",
+      "بنك دبي الإسلامي",
+      "بنك دبي الإسلامي DIB"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "+971600555555",
@@ -270,7 +419,7 @@
       "Emirates Airlines",
       "طيران الإمارات Emirates"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "+971800101",
@@ -291,7 +440,28 @@
       "e& UAE Care",
       "اتصالات الإمارات e&"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "+97317214433",
+    "country": "BH",
+    "name_ar": "بنك البحرين الوطني NBB",
+    "name_en": "National Bank of Bahrain",
+    "category": "bank",
+    "carrier": "",
+    "city": "المنامة",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "National Bank of Bahrain",
+      "بنك البحرين الوطني NBB"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "+97444407777",
@@ -312,7 +482,28 @@
       "QNB Qatar",
       "بنك قطر الوطني QNB"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "105",
+    "country": "EG",
+    "name_ar": "الخط الساخن لوزارة الصحة والسكان",
+    "name_en": "Egypt Ministry of Health Hotline",
+    "category": "medical",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Egypt Ministry of Health Hotline",
+      "الخط الساخن لوزارة الصحة والسكان"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "108",
@@ -333,7 +524,7 @@
       "Egypt Cybercrime Police",
       "الإدارة العامة لمباحث الإنترنت"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "110",
@@ -354,7 +545,7 @@
       "Orange Egypt Care",
       "خدمة عملاء أورنج مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "111",
@@ -375,7 +566,7 @@
       "Telecom Egypt WE Care",
       "خدمة عملاء المصرية للاتصالات WE"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "121",
@@ -396,7 +587,7 @@
       "Electricity Emergency",
       "طوارئ الكهرباء"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "122",
@@ -417,7 +608,7 @@
       "Egypt Emergency Police",
       "شرطة النجدة المصرية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "123",
@@ -438,7 +629,7 @@
       "Egypt Ambulance",
       "الإسعاف المصري"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "125",
@@ -459,7 +650,7 @@
       "Water & Sewage Emergency",
       "طوارئ المياه والصرف الصحي"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "126",
@@ -480,7 +671,7 @@
       "Egypt Tourist Police",
       "شرطة السياحة والآثار"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "128",
@@ -501,7 +692,7 @@
       "Egypt Traffic Police",
       "شرطة المرور المصرية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "129",
@@ -522,7 +713,7 @@
       "Natural Gas Emergency",
       "طوارئ الغاز الطبيعي"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "15047",
@@ -545,7 +736,49 @@
       "الخط الساخن لمصر الرقمية",
       "بوابة مصر الرقمية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "15115",
+    "country": "EG",
+    "name_ar": "مكتب شكاوى المرأة - المجلس القومي للمرأة",
+    "name_en": "National Council for Women Egypt",
+    "category": "government",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "National Council for Women Egypt",
+      "مكتب شكاوى المرأة - المجلس القومي للمرأة"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "15335",
+    "country": "EG",
+    "name_ar": "مبادرة 100 مليون صحة - وزارة الصحة",
+    "name_en": "Egypt Ministry of Health 100M Health",
+    "category": "medical",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Egypt Ministry of Health 100M Health",
+      "مبادرة 100 مليون صحة - وزارة الصحة"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "15340",
@@ -566,7 +799,7 @@
       "Egypt Civil Status Authority",
       "مصلحة الأحوال المدنية - مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "155",
@@ -587,7 +820,7 @@
       "NTRA Egypt Telecom Regulator",
       "الجهاز القومي لتنظيم الاتصالات NTRA"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "15989",
@@ -608,7 +841,7 @@
       "InstaPay Egypt Support",
       "شبكة المدفوعات اللحظية - إنستاباي InstaPay"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16000",
@@ -627,9 +860,11 @@
     "source": "egypt_medical_public",
     "tags": [
       "Baheya Hospital",
+      "Egypt Child Helpline",
+      "خط نجدة الطفل - المجلس القومي للطفولة",
       "مستشفى بهية للاكتشاف المبكر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16005",
@@ -650,7 +885,49 @@
       "Spinneys Egypt",
       "سبينيس مصر Spinneys"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "16021",
+    "country": "EG",
+    "name_ar": "الخط الساخن لمكافحة الإدمان",
+    "name_en": "Egypt Anti-Addiction Hotline",
+    "category": "medical",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Egypt Anti-Addiction Hotline",
+      "الخط الساخن لمكافحة الإدمان"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "16023",
+    "country": "EG",
+    "name_ar": "مستشفى أندلسية مصر",
+    "name_en": "Andalusia Hospitals Egypt",
+    "category": "medical",
+    "carrier": "",
+    "city": "القاهرة",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Andalusia Hospitals Egypt",
+      "مستشفى أندلسية مصر"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "16048",
@@ -671,7 +948,7 @@
       "Cairo Metro Support",
       "مترو أنفاق القاهرة - خدمة العملاء"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16161",
@@ -692,7 +969,28 @@
       "Mylerz Delivery Egypt",
       "مايلرز للشحن السريع Mylerz"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "16165",
+    "country": "EG",
+    "name_ar": "ان درايف وأوبر دعم السائقين",
+    "name_en": "Ride Hailing Support Egypt",
+    "category": "business",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.95,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Ride Hailing Support Egypt",
+      "ان درايف وأوبر دعم السائقين"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "16171",
@@ -713,7 +1011,7 @@
       "Alfa Scan Radiology",
       "مراكز ألفا سكان للأشعة"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16177",
@@ -734,7 +1032,7 @@
       "Souhoola Egypt",
       "سهول للتمويل الاستهلاكي Souhoola"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16217",
@@ -755,7 +1053,7 @@
       "Egypt Social Insurance",
       "الهيئة القومية للتأمين الاجتماعي"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16221",
@@ -776,7 +1074,28 @@
       "Dar Al Fouad Hospital",
       "مستشفى دار الفؤاد"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "16244",
+    "country": "EG",
+    "name_ar": "نيسان مصر Nissan",
+    "name_en": "Nissan Egypt Official",
+    "category": "business",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Nissan Egypt Official",
+      "نيسان مصر Nissan"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "16300",
@@ -797,7 +1116,7 @@
       "Middle East Courier Egypt",
       "ميدل إيست للشحن السريع"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16358",
@@ -818,7 +1137,7 @@
       "Noon Egypt",
       "نون مصر Noon"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16395",
@@ -839,7 +1158,7 @@
       "Egyptian Tax Authority",
       "مصلحة الضرائب المصرية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16421",
@@ -860,7 +1179,28 @@
       "Fawry Payments",
       "فوري للمدفوعات الإلكترونية Fawry"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "16424",
+    "country": "EG",
+    "name_ar": "منصور للسيارات شيفروليه وأوبل",
+    "name_en": "Mansour Automotive Egypt",
+    "category": "business",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Mansour Automotive Egypt",
+      "منصور للسيارات شيفروليه وأوبل"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "16455",
@@ -881,7 +1221,28 @@
       "DHL Egypt",
       "DHL مصر للشحن الدولي"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "16474",
+    "country": "EG",
+    "name_ar": "الجامعة الألمانية بالقاهرة GUC",
+    "name_en": "German University in Cairo",
+    "category": "business",
+    "carrier": "",
+    "city": "القاهرة",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "German University in Cairo",
+      "الجامعة الألمانية بالقاهرة GUC"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "16528",
@@ -902,7 +1263,28 @@
       "Unified Government Complaints",
       "منظومة الشكاوى الحكومية الموحدة"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "16550",
+    "country": "EG",
+    "name_ar": "تويوتا مصر - خدمة العملاء",
+    "name_en": "Toyota Egypt Official",
+    "category": "business",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Toyota Egypt Official",
+      "تويوتا مصر - خدمة العملاء"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "16580",
@@ -923,7 +1305,49 @@
       "Samsung Egypt Care",
       "سامسونج مصر - خدمة العملاء"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "16661",
+    "country": "EG",
+    "name_ar": "غبور أوتو هيونداي مصر GB Auto",
+    "name_en": "GB Auto Hyundai Egypt",
+    "category": "business",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "GB Auto Hyundai Egypt",
+      "غبور أوتو هيونداي مصر GB Auto"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "16667",
+    "country": "EG",
+    "name_ar": "تأمينات السيارات وإنقاذ الطرق - مصر",
+    "name_en": "Egypt Roadside Rescue",
+    "category": "emergency",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.96,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Egypt Roadside Rescue",
+      "تأمينات السيارات وإنقاذ الطرق - مصر"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "16676",
@@ -944,7 +1368,28 @@
       "Vezeeta Medical",
       "فيزيتا لحجز الأطباء Vezeeta"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "16682",
+    "country": "EG",
+    "name_ar": "معامل رويال لاب للتحاليل",
+    "name_en": "Royal Lab Egypt",
+    "category": "medical",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.97,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Royal Lab Egypt",
+      "معامل رويال لاب للتحاليل"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "16686",
@@ -965,7 +1410,7 @@
       "Aramex Egypt",
       "أرامكس مصر للشحن Aramex"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16699",
@@ -986,7 +1431,7 @@
       "Magdi Yacoub Heart Foundation",
       "مؤسسة مجدي يعقوب للقلب"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16781",
@@ -1007,7 +1452,7 @@
       "Saudi German Hospital Egypt",
       "مستشفى السعودي الألماني مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16789",
@@ -1028,7 +1473,7 @@
       "Egypt Post",
       "البريد المصري"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "16854",
@@ -1049,7 +1494,7 @@
       "Aman Financial Egypt",
       "أمان للخدمات المالية Aman"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "1717",
@@ -1070,7 +1515,7 @@
       "EgyptAir Official",
       "مصر للطيران EgyptAir"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "180",
@@ -1091,7 +1536,7 @@
       "Egypt Civil Defense & Fire",
       "الحماية المدنية والمطافئ"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19000",
@@ -1112,7 +1557,7 @@
       "Pizza Hut Egypt",
       "بيتزا هت مصر Pizza Hut"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19007",
@@ -1133,7 +1578,7 @@
       "HSBC Egypt Official",
       "بنك HSBC مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19011",
@@ -1154,7 +1599,7 @@
       "19011 Pharmacies",
       "صيدليات 19011"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19014",
@@ -1175,7 +1620,28 @@
       "Al Mokhtabar Labs",
       "معامل المختبر للتحاليل"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19015",
+    "country": "EG",
+    "name_ar": "أكسا مصر للتأمين AXA",
+    "name_en": "AXA Egypt Insurance",
+    "category": "bank",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.99,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "AXA Egypt Insurance",
+      "أكسا مصر للتأمين AXA"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19019",
@@ -1196,7 +1662,49 @@
       "KFC Egypt",
       "كنتاكي مصر KFC"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19025",
+    "country": "EG",
+    "name_ar": "معامل كايرو سكان للأشعة",
+    "name_en": "Cairo Scan Radiology",
+    "category": "medical",
+    "carrier": "",
+    "city": "القاهرة",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Cairo Scan Radiology",
+      "معامل كايرو سكان للأشعة"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19026",
+    "country": "EG",
+    "name_ar": "شركة مصر للتأمين",
+    "name_en": "Misr Insurance Official",
+    "category": "bank",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.99,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Misr Insurance Official",
+      "شركة مصر للتأمين"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19033",
@@ -1217,7 +1725,70 @@
       "AlexBank Official",
       "بنك الإسكندرية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19041",
+    "country": "EG",
+    "name_ar": "بنك تنمية الصادرات EBank",
+    "name_en": "EBank Egypt Official",
+    "category": "bank",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "EBank Egypt Official",
+      "بنك تنمية الصادرات EBank"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19044",
+    "country": "EG",
+    "name_ar": "بنك الكويت الوطني مصر NBK Egypt",
+    "name_en": "NBK Egypt Official",
+    "category": "bank",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "NBK Egypt Official",
+      "بنك الكويت الوطني مصر NBK Egypt"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19056",
+    "country": "EG",
+    "name_ar": "صيدليات رشدي",
+    "name_en": "Roshdy Pharmacies",
+    "category": "medical",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.97,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Roshdy Pharmacies",
+      "صيدليات رشدي"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19059",
@@ -1238,7 +1809,28 @@
       "Fresh Electric",
       "فريش للأجهزة المنزلية Fresh"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19069",
+    "country": "EG",
+    "name_ar": "بنك أبو ظبي التجاري مصر ADCB",
+    "name_en": "ADCB Egypt Official",
+    "category": "bank",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "ADCB Egypt Official",
+      "بنك أبو ظبي التجاري مصر ADCB"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19072",
@@ -1259,7 +1851,7 @@
       "Emirates NBD Egypt",
       "بنك الإمارات دبي الوطني مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19075",
@@ -1280,7 +1872,7 @@
       "Zanussi Egypt Service",
       "أوليمبيك وزانوسي - صيانة مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19078",
@@ -1301,7 +1893,7 @@
       "ABK Egypt",
       "البنك الأهلي الكويتي مصر ABK"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19082",
@@ -1322,7 +1914,7 @@
       "Bosta Delivery Egypt",
       "بوسطة للشحن Bosta"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19084",
@@ -1343,7 +1935,7 @@
       "saib Bank Egypt",
       "بنك saib مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19099",
@@ -1364,7 +1956,49 @@
       "Housing & Development Bank",
       "بنك التعمير والإسكان"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19110",
+    "country": "EG",
+    "name_ar": "صيدليات مصر Misr Pharmacies",
+    "name_en": "Misr Pharmacies",
+    "category": "medical",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.97,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Misr Pharmacies",
+      "صيدليات مصر Misr Pharmacies"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19159",
+    "country": "EG",
+    "name_ar": "صيدليات خليل",
+    "name_en": "Khalil Pharmacies",
+    "category": "medical",
+    "carrier": "",
+    "city": "الإسكندرية",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.97,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Khalil Pharmacies",
+      "صيدليات خليل"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19164",
@@ -1385,7 +2019,7 @@
       "Al Baraka Bank Egypt",
       "بنك البركة مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19190",
@@ -1406,7 +2040,7 @@
       "Mashreq Bank Egypt",
       "بنك المشرق مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19191",
@@ -1427,7 +2061,7 @@
       "Credit Agricole Egypt",
       "بنك كريدي أجريكول مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19199",
@@ -1448,7 +2082,7 @@
       "Seif Pharmacies",
       "صيدليات سيف"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19200",
@@ -1469,7 +2103,49 @@
       "Arab Bank Egypt",
       "البنك العربي - مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19215",
+    "country": "EG",
+    "name_ar": "مستشفى الجوي التخصصي",
+    "name_en": "Air Force Specialized Hospital",
+    "category": "medical",
+    "carrier": "",
+    "city": "القاهرة",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.99,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Air Force Specialized Hospital",
+      "مستشفى الجوي التخصصي"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19292",
+    "country": "EG",
+    "name_ar": "الجامعة الأمريكية بالقاهرة AUC",
+    "name_en": "American University in Cairo",
+    "category": "business",
+    "carrier": "",
+    "city": "القاهرة",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.99,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "American University in Cairo",
+      "الجامعة الأمريكية بالقاهرة AUC"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19294",
@@ -1490,7 +2166,7 @@
       "Alfa Labs Egypt",
       "معامل ألفا للتحاليل"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19319",
@@ -1511,7 +2187,7 @@
       "El Araby Group",
       "العربي جروب للأجهزة المنزلية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19320",
@@ -1532,7 +2208,7 @@
       "Suez Canal Bank",
       "بنك قناة السويس"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19339",
@@ -1553,7 +2229,49 @@
       "Swvl Egypt",
       "سويفل للنقل الجماعي Swvl"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19368",
+    "country": "EG",
+    "name_ar": "شركة فودافون للإنترنت المنزلي ADSL",
+    "name_en": "Vodafone Home Internet",
+    "category": "telecom",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.99,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Vodafone Home Internet",
+      "شركة فودافون للإنترنت المنزلي ADSL"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19505",
+    "country": "EG",
+    "name_ar": "بوبا مصر للتأمين الطبي Bupa",
+    "name_en": "Bupa Egypt",
+    "category": "medical",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.99,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Bupa Egypt",
+      "بوبا مصر للتأمين الطبي Bupa"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19555",
@@ -1574,7 +2292,28 @@
       "AAIB Official",
       "البنك العربي الأفريقي الدولي AAIB"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19557",
+    "country": "EG",
+    "name_ar": "جامعة القاهرة - الخط الساخن",
+    "name_en": "Cairo University Hotline",
+    "category": "government",
+    "carrier": "",
+    "city": "الجيزة",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.99,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Cairo University Hotline",
+      "جامعة القاهرة - الخط الساخن"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19567",
@@ -1595,7 +2334,7 @@
       "Go Bus Egypt",
       "جو باص للنقل Go Bus"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19586",
@@ -1615,7 +2354,7 @@
     "tags": [
       "جوميا مصر Jumia"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19588",
@@ -1636,7 +2375,28 @@
       "Consumer Protection Agency",
       "جهاز حماية المستهلك"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19592",
+    "country": "EG",
+    "name_ar": "شركة كيا مصر Kia",
+    "name_en": "Kia Egypt Official",
+    "category": "business",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Kia Egypt Official",
+      "شركة كيا مصر Kia"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19600",
@@ -1657,7 +2417,7 @@
       "El Ezaby Pharmacies",
       "صيدليات العزبي"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19623",
@@ -1678,7 +2438,49 @@
       "National Bank of Egypt (NBE)",
       "البنك الأهلي المصري - الخط الساخن الرسمي"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19655",
+    "country": "EG",
+    "name_ar": "صيدليات الطرشوبي",
+    "name_en": "El Tarshouby Pharmacies",
+    "category": "medical",
+    "carrier": "",
+    "city": "الدقهلية",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.97,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "El Tarshouby Pharmacies",
+      "صيدليات الطرشوبي"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19660",
+    "country": "EG",
+    "name_ar": "بنك المشرق نيو مصر Mashreq Neo",
+    "name_en": "Mashreq Neo Egypt",
+    "category": "bank",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Mashreq Neo Egypt",
+      "بنك المشرق نيو مصر Mashreq Neo"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19666",
@@ -1699,7 +2501,7 @@
       "CIB Egypt Official",
       "البنك التجاري الدولي CIB"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19668",
@@ -1720,7 +2522,28 @@
       "Cleopatra Hospital",
       "مستشفى كليوباترا"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19680",
+    "country": "EG",
+    "name_ar": "البنك الزراعي المصري",
+    "name_en": "Agricultural Bank of Egypt",
+    "category": "bank",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Agricultural Bank of Egypt",
+      "البنك الزراعي المصري"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19700",
@@ -1741,7 +2564,70 @@
       "QNB Egypt Official",
       "بنك QNB الأهلي"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19716",
+    "country": "EG",
+    "name_ar": "بنك التجاري وفا مصر Attijariwafa",
+    "name_en": "Attijariwafa Bank Egypt",
+    "category": "bank",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Attijariwafa Bank Egypt",
+      "بنك التجاري وفا مصر Attijariwafa"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19777",
+    "country": "EG",
+    "name_ar": "المصرية للاتصالات WE أعمال وإنترنت",
+    "name_en": "WE Business & Home Internet",
+    "category": "telecom",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.99,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "WE Business & Home Internet",
+      "المصرية للاتصالات WE أعمال وإنترنت"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19808",
+    "country": "EG",
+    "name_ar": "بنك كريدي أجريكول - قطاع الأعمال",
+    "name_en": "Credit Agricole Business",
+    "category": "bank",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Credit Agricole Business",
+      "بنك كريدي أجريكول - قطاع الأعمال"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19833",
@@ -1762,7 +2648,28 @@
       "valU Egypt",
       "فاليو للتمويل الاستهلاكي valU"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19838",
+    "country": "EG",
+    "name_ar": "الأكاديمية العربية للعلوم والتكنولوجيا AAST",
+    "name_en": "AASTMT Egypt",
+    "category": "business",
+    "carrier": "",
+    "city": "الإسكندرية",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "AASTMT Egypt",
+      "الأكاديمية العربية للعلوم والتكنولوجيا AAST"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19851",
@@ -1783,7 +2690,7 @@
       "Faisal Islamic Bank",
       "بنك فيصل الإسلامي المصري"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19888",
@@ -1804,7 +2711,49 @@
       "Banque Misr Official",
       "بنك مصر - الخط الساخن الرسمي"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19900",
+    "country": "EG",
+    "name_ar": "المصرف المتحد The United Bank",
+    "name_en": "The United Bank Egypt",
+    "category": "bank",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "The United Bank Egypt",
+      "المصرف المتحد The United Bank"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19909",
+    "country": "EG",
+    "name_ar": "أليانز مصر للتأمين Allianz",
+    "name_en": "Allianz Egypt",
+    "category": "bank",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.99,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Allianz Egypt",
+      "أليانز مصر للتأمين Allianz"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19911",
@@ -1825,7 +2774,28 @@
       "Al Borg Labs",
       "معامل البرج للتحاليل"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19917",
+    "country": "EG",
+    "name_ar": "الخط الساخن لصندوق الإسكان الاجتماعي",
+    "name_en": "Egypt Social Housing Fund",
+    "category": "government",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Egypt Social Housing Fund",
+      "الخط الساخن لصندوق الإسكان الاجتماعي"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19951",
@@ -1846,7 +2816,7 @@
       "ADIB Egypt",
       "مصرف أبوظبي الإسلامي ADIB"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19960",
@@ -1867,7 +2837,7 @@
       "B.TECH Egypt",
       "بي تك للأجهزة الإلكترونية B.TECH"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19966",
@@ -1888,7 +2858,28 @@
       "Amazon Egypt",
       "أمازون مصر - خدمة العملاء"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19969",
+    "country": "EG",
+    "name_ar": "مستشفى النيل بدراوي",
+    "name_en": "Nile Badrawi Hospital",
+    "category": "medical",
+    "carrier": "",
+    "city": "القاهرة",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Nile Badrawi Hospital",
+      "مستشفى النيل بدراوي"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19977",
@@ -1909,7 +2900,28 @@
       "FABMISR Official",
       "بنك أبوظبي الأول FABMISR"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "19980",
+    "country": "EG",
+    "name_ar": "طلبـات مصر Talabat",
+    "name_en": "Talabat Egypt Support",
+    "category": "delivery",
+    "carrier": "",
+    "city": "مصر",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 0.98,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Talabat Egypt Support",
+      "طلبـات مصر Talabat"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "19985",
@@ -1930,7 +2942,7 @@
       "FedEx Egypt",
       "فيديكس مصر FedEx"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19990",
@@ -1951,7 +2963,7 @@
       "LG Egypt",
       "إل جي مصر LG Service"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19991",
@@ -1972,7 +2984,7 @@
       "Carrefour Egypt",
       "كارفور مصر Carrefour"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19992",
@@ -1993,7 +3005,7 @@
       "As-Salam International Hospital",
       "مستشفى السلام الدولي"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19995",
@@ -2014,7 +3026,7 @@
       "Banque du Caire Official",
       "بنك القاهرة"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "19999",
@@ -2035,7 +3047,7 @@
       "McDonald's Egypt",
       "ماكدونالدز مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "333",
@@ -2056,7 +3068,7 @@
       "e& Egypt Care",
       "خدمة عملاء إي آند (اتصالات) مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "57357",
@@ -2077,7 +3089,7 @@
       "Children's Cancer Hospital 57357",
       "مستشفى 57357 لعلاج سرطان الأطفال"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "7001",
@@ -2098,7 +3110,7 @@
       "Vodafone Cash Official Care",
       "خدمة عملاء فودافون كاش الرسمية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "888",
@@ -2119,7 +3131,7 @@
       "Vodafone Egypt Care",
       "خدمة عملاء فودافون مصر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "AE:999",
@@ -2140,7 +3152,28 @@
       "UAE Police Emergency",
       "شرطة الإمارات للطوارئ"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "BH:999",
+    "country": "BH",
+    "name_ar": "الطوارئ - البحرين",
+    "name_en": "Bahrain Emergency",
+    "category": "emergency",
+    "carrier": "",
+    "city": "البحرين",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Bahrain Emergency",
+      "الطوارئ - البحرين"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "JO:911",
@@ -2161,7 +3194,7 @@
       "Jordan Emergency",
       "الطوارئ الموحد - الأردن"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "KW:112",
@@ -2182,7 +3215,70 @@
       "Kuwait Emergency",
       "الطوارئ - الكويت"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "LB:112",
+    "country": "LB",
+    "name_ar": "قوى الأمن الداخلي - لبنان",
+    "name_en": "Lebanon Internal Security",
+    "category": "emergency",
+    "carrier": "",
+    "city": "لبنان",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Lebanon Internal Security",
+      "قوى الأمن الداخلي - لبنان"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "MA:190",
+    "country": "MA",
+    "name_ar": "الشرطة والطوارئ - المغرب",
+    "name_en": "Morocco Police Emergency",
+    "category": "emergency",
+    "carrier": "",
+    "city": "المغرب",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Morocco Police Emergency",
+      "الشرطة والطوارئ - المغرب"
+    ],
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "OM:9999",
+    "country": "OM",
+    "name_ar": "شرطة عُمان السلطانية للطوارئ",
+    "name_en": "Oman Emergency Police",
+    "category": "emergency",
+    "carrier": "",
+    "city": "عُمان",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Oman Emergency Police",
+      "شرطة عُمان السلطانية للطوارئ"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "QA:999",
@@ -2203,7 +3299,7 @@
       "Qatar Emergency",
       "الطوارئ - قطر"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "SA:911",
@@ -2224,7 +3320,7 @@
       "Saudi Unified Emergency",
       "الطوارئ الموحد - السعودية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   },
   {
     "phone": "SA:937",
@@ -2245,7 +3341,28 @@
       "Saudi Ministry of Health",
       "وزارة الصحة السعودية"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
+  },
+  {
+    "phone": "TN:197",
+    "country": "TN",
+    "name_ar": "الشرطة - تونس",
+    "name_en": "Tunisia Police Emergency",
+    "category": "emergency",
+    "carrier": "",
+    "city": "تونس",
+    "address": "",
+    "website": "",
+    "email": "",
+    "verified": true,
+    "trust_score": 1.0,
+    "spam_score": 0,
+    "source": "local_json_arab_verified_expansion",
+    "tags": [
+      "Tunisia Police Emergency",
+      "الشرطة - تونس"
+    ],
+    "updated_at": 1798355110
   },
   {
     "phone": "+201000000999",
@@ -2266,6 +3383,6 @@
       "Demo Scam Alert: Fake Bank Support",
       "تحذير تجريبي: رقم منتحل خدمة عملاء بنك"
     ],
-    "updated_at": 1798353717
+    "updated_at": 1798355110
   }
 ]

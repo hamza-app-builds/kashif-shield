@@ -1,0 +1,52 @@
+name: Kashif Shield CI — Test, Harvest OSM & Build APK
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  backend-tests:
+    name: Backend Cloudflare Workers Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run Workers API Integration Tests (SQLite D1)
+        working-directory: backend
+        run: node --test test/worker.test.js
+      - name: Check Storefront JS Syntax
+        run: node --check storefront/public/app.js
+
+  harvest-and-build-apk:
+    name: Harvest Open Data & Build Android APK
+    needs: backend-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Harvest Public OpenStreetMap & Curated Hotlines (Optional Live OSM)
+        working-directory: data-pipeline
+        run: |
+          python3 harvest_and_filter.py || SKIP_OSM_LIVE=1 python3 harvest_and_filter.py
+          cp output/kashif_seed.db ../android-app/app/src/main/assets/kashif_seed.db
+      - name: Install Android SDK 35 Platform & Build Tools
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" || true
+      - name: Build & Sign Kashif Shield APK
+        working-directory: android-app
+        run: |
+          chmod +x build_apk.sh
+          ./build_apk.sh
+      - name: Upload Signed APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kashif-shield-apk
+          path: android-app/build_out/apk/*.apk
