@@ -184,6 +184,28 @@
   }
   $('reload-family').addEventListener('click',()=>loadFamily().catch(showError));
 
+  $('upload-apk').addEventListener('click',async()=>{
+    try{
+      const file=$('apk-file').files?.[0];
+      const slug=$('app-slug').value.trim();
+      const version=$('app-version').value.trim();
+      if(!file)throw new Error('اختر ملف APK من جهازك أولًا.');
+      if(!file.name.toLowerCase().endsWith('.apk'))throw new Error('يجب اختيار ملف بامتداد APK.');
+      if(file.size<4||file.size>50*1024*1024)throw new Error('حجم APK يجب أن يكون أقل من 50 ميجابايت.');
+      if(!slug||!version)throw new Error('أدخل معرّف التطبيق ورقم الإصدار قبل الرفع.');
+      msg('release-message','جارٍ رفع APK إلى R2 والتحقق من بصمته…');
+      const data=await api('/api/v1/admin/store/apps/upload',{
+        method:'POST',
+        headers:{'Content-Type':'application/vnd.android.package-archive','X-App-Slug':slug,'X-App-Version':version},
+        body:await file.arrayBuffer()
+      });
+      $('app-r2-key').value=data.apk_r2_key;
+      $('app-sha').value=data.apk_sha256;
+      $('app-size').value=data.apk_size_bytes;
+      msg('release-message','تم رفع الملف والتحقق من SHA-256. احفظ بيانات الإصدار الآن لإظهاره في المتجر.','success');
+    }catch(e){msg('release-message',e.message,'error');}
+  });
+
   $('publish-app').addEventListener('click',async()=>{
     try{
       const payload={slug:$('app-slug').value.trim(),name_ar:$('app-name').value.trim(),latest_version:$('app-version').value.trim(),version_code:Number($('app-vcode').value),apk_r2_key:$('app-r2-key').value.trim(),apk_sha256:$('app-sha').value.trim(),apk_size_bytes:Number($('app-size').value||0),virustotal_url:$('app-vt').value.trim(),description_ar:$('app-description').value,changelog_ar:$('app-changelog').value};
