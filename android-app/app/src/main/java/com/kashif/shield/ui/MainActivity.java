@@ -1064,7 +1064,6 @@ public class MainActivity extends Activity {
                         int pageCount = manifest.optInt("page_count", 0);
                         int expectedCount = manifest.optInt("count", 0);
                         if (snapshotId.equals(prefs.getLastDirectorySnapshotId())) {
-                            final int localCount = db.getTotalCachedCallersCount();
                             mainHandler.post(() -> filterStatsTv.setText(
                                     "✅ جهازك على أحدث نسخة من دليل الأرقام (" + expectedCount
                                             + " سجل). لم يتم تنزيل بيانات إضافية لتوفير باقة الإنترنت."));
