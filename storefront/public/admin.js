@@ -167,10 +167,12 @@
     try{
       $('publish-dataset').disabled=true;msg('dataset-message','جارٍ الاعتماد والنشر…');
       const data=await api('/api/v1/admin/datasets/upload',{method:'POST',body:JSON.stringify({name:$('ds-name').value,source:$('ds-source').value,license:$('ds-license').value,default_country:$('ds-country').value,format:'json',records:state.records})});
+      // The database import is committed; never allow a second publish click if snapshot building later needs retry.
+      state.preview=null;$('publish-dataset').disabled=true;
       const completedSnapshot=await finishSnapshotBuild(data.global_snapshot);
       msg('dataset-message','تم نشر القاعدة وتحديث صفحات المزامنة لكل العملاء. رقم العملية: '+data.dataset_id+' — السجلات المقبولة: '+(data.ai_filter_stats?.cleanCount??0)+' — إجمالي الدليل: '+(completedSnapshot.count??0),'success');
       state.preview=null;await loadDatasets();await loadOverview();
-    }catch(e){$('publish-dataset').disabled=false;msg('dataset-message',e.message,'error');}
+    }catch(e){if(state.preview)$('publish-dataset').disabled=false;msg('dataset-message',e.message,'error');}
   });
   $('clear-dataset').addEventListener('click',()=>{state.records=[];state.preview=null;$('ds-file').value='';$('ds-text').value='';state.sqliteDb=null;$('sqlite-options').classList.add('hidden');$('dataset-preview').textContent='لم تتم معاينة أي ملف.';$('publish-dataset').disabled=true;msg('dataset-message','تم مسح النموذج.');});
   async function loadDatasets(){
